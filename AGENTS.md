@@ -4,6 +4,10 @@ Glitter — 청각장애인용 실시간 화자 시각 강조 시스템 (캡스�
 토론 영상에서 현재 화자를 찾아 테두리를 빛나게 하고, 자막을 그 화자 색으로 연결한다.
 전체 맥락은 `README.md`, 설치 함정은 `docs/setup_notes.md`.
 
+제안서 요약: @docs/proposal.md
+FR-xx / NFR-xx 같은 요구사항 ID, "4.4절 설계 원칙", "7.x 도전과제" 는 이 파일 기준이다.
+원문이 필요하면 `docs/제안서.pdf` 를 읽는다.
+
 ## 절대 하지 말 것
 
 - **DeepTalk-ASD 원본 수정 금지.** `.venv/lib/.../site-packages/deeptalk_asd/` 는 건드리지 않는다. 동작을 바꾸려면 `src/asd/asd_patches.py` 에서 몽키패치한다. 이유: pip 재설치 시 날아가고 팀원과 동기화 불가.
