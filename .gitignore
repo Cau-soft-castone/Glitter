@@ -216,3 +216,17 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Glitter
+.env
+data/
+*.mp4
+*.onnx
+*.pth
+# Glitter
+.env
+data/
+*.mp4
+*.onnx
+scripts/results/
+.DS_Store
