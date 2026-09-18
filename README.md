@@ -157,3 +157,61 @@ git push                       # 작업 끝
 | 14 (12/4) | **최종 데모** |
 
 상세 일정과 요구사항은 제안서(PRD 레포) 참고.
+
+## CLOVA STT 단독 실행
+
+`src/stt/client.py`가 CLOVA Speech 스트리밍(gRPC) 연결을 담당한다.
+기존 ASD 실행과 독립적으로 마이크 → 자막을 먼저 확인할 수 있다.
+
+프로젝트 `.env`에 `CLOVA_STREAM_SECRET_KEY`를 설정한다. 값은 **스트리밍
+도메인 → 설정 → 연동 정보 → Secret Key**이며 Client ID/Client Secret과 다르다.
+키를 코드, README, Git에 넣지 않는다. 실행 시 음성이 CLOVA로 전송되고 이용 요금이 발생한다.
+
+```bash
+# 프로젝트 루트에서 실행 (python 별칭 영향을 피하려고 경로 지정)
+./.venv/bin/python -m pip install -r requirements.txt
+./.venv/bin/python scripts/run_stt.py --duration 30
+
+# 파일 테스트: 16 kHz / mono / 16-bit PCM WAV
+./.venv/bin/python scripts/run_stt.py --source /절대/경로/sample.wav
+
+# 비용 없는 자동 테스트
+./.venv/bin/python -m unittest discover -s tests -v
+```
+
+마이크 권한은 실행한 앱(VS Code 또는 터미널)에 허용한다.
+자막은 터미널에 `{t_start, t_end, text}` JSON으로 출력한다.
+`Ctrl+C`나 지정 시간 경과 시 마지막 응답을 기다리고 연결을 닫는다.
+음성 입력이 넘치거나 연결이 끊기면 오류로 종료한다. 자동 재접속은 하지 않는다.
+
+### 파이프라인에서 사용
+
+`src`가 Python 모듈 경로에 있는 상태에서:
+
+```python
+from stt import ClovaSTT
+
+client = ClovaSTT(time_offset=0.0).start()
+try:
+    # 공유 오디오 입력에서 받은 16 kHz / mono / int16 little-endian PCM bytes
+    client.feed(pcm_bytes)  # 최대 1초, 네트워크를 기다리지 않고 큐에 넣음
+    captions = client.poll()  # 준비된 CaptionEvent 목록, 자주 호출해야 함
+    # 입력 종료 후 마지막 자막을 반드시 소비
+    captions += client.finish()
+finally:
+    client.abort()
+```
+
+`start()`와 `finish()`는 대기하므로 영상 프레임 루프 밖에서 호출한다.
+시간은 **STT로 전달한 첫 오디오 샘플부터 경과한 초 + time_offset**이다.
+ASD와 통합할 때 같은 오디오와 공통 시작 시각을 사용해야 한다.
+현재 `run_asd.py`의 웹캠 CSV는 epoch 초이므로 비교하려면 첫 오디오의 epoch를
+`time_offset`으로 전달해야 한다. 도착 시각을 발화 시각으로 사용하지 않는다.
+각 자막에는 해당 구간의 텍스트만 담으며 이전 자막 전체를 반복해서 붙이지 않는다.
+
+`config.yaml`의 `stt`에서 청크 길이, 버퍼 크기, 연결/종료 대기 시간,
+묵음 기준과 자막 구간 길이를 조정한다. 이 값은 자막 생성 기준이며
+전체 지연 500ms를 보장하지 않는다. ASD 영상·화자 색상 연결은 후속 통합 작업이다.
+
+API 규격: https://api.ncloud-docs.com/docs/ai-application-service-clovaspeech-grpc
+`nest_pb2.py`는 함께 둔 `nest.proto`에서 생성한 메시지 정의다.
