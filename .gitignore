@@ -230,3 +230,6 @@ data/
 *.onnx
 scripts/results/
 .DS_Store
+
+# InspireFace 실행 시 생성되는 로컬 세션 파일
+/:memory:.ses

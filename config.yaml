@@ -6,3 +6,29 @@ stt:
   language: ko
   gap_ms: 800
   segment_ms: 3000
+
+# 파이프라인 뼈대용 임시값. 실제 평가 영상으로 조정해야 한다.
+pipeline:
+  score_threshold: 0.5
+  min_coverage: 0.6
+  history_seconds: 30
+  max_history_events: 10000
+  caption_seconds: 5
+  max_captions: 3
+  colors: ['#3BE8B0', '#FFB347', '#67B7FF', '#EF85FF', '#FFF176', '#FF7F91']
+
+# 2단계 통합 실행: 장치 입력, 큐 한도, ASD 평가 주기
+live:
+  audio_chunk_ms: 30
+  input_queue_size: 160
+  output_queue_size: 10000
+  camera_width: 640
+  camera_height: 480
+  shutdown_seconds: 20
+  report_interval: 1
+  model_dir: ~/.cache/deeptalk_asd
+  evaluate_interval: 0.3
+  window_seconds: 1.5
+  min_window: 0.3
+  face_max_age: 0.5
+  min_face_width: 64
