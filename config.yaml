@@ -6,3 +6,13 @@ stt:
   language: ko
   gap_ms: 800
   segment_ms: 3000
+
+# 파이프라인 뼈대용 임시값. 실제 평가 영상으로 조정해야 한다.
+pipeline:
+  score_threshold: 0.5
+  min_coverage: 0.6
+  history_seconds: 30
+  max_history_events: 10000
+  caption_seconds: 5
+  max_captions: 3
+  colors: ['#3BE8B0', '#FFB347', '#67B7FF', '#EF85FF', '#FFF176', '#FF7F91']

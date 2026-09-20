@@ -215,3 +215,14 @@ ASD와 통합할 때 같은 오디오와 공통 시작 시각을 사용해야 �
 
 API 규격: https://api.ncloud-docs.com/docs/ai-application-service-clovaspeech-grpc
 `nest_pb2.py`는 함께 둔 `nest.proto`에서 생성한 메시지 정의다.
+
+## 파이프라인 뼈대 (1단계)
+
+가짜 화자·자막 이벤트를 연결하는 테스트용 뼈대다. 실제 카메라·ASD·CLOVA·UI
+통합은 아직이며, `active`는 빈 목록으로 반환한다.
+
+```bash
+./.venv/bin/python scripts/run_pipeline_demo.py
+```
+
+API 호출 없이 터미널에서 시간 매칭·동시 발화 무색 처리·자막 만료를 확인한다.
