@@ -1,0 +1,160 @@
+"""장치/API 없이 공유 입력, 종료 배출, 시각 변환을 검증한다."""
+import queue
+import sys
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+import numpy as np
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))
+from pipeline.live import AudioFanout, ASDWorker
+from pipeline import Pipeline
+from asd.pipeline_adapter import ASDAdapter
+from collections import deque
+
+
+class FakeSTT:
+    def __init__(self):
+        self.chunks = []
+
+    def feed(self, chunk):
+        self.chunks.append(chunk)
+
+
+class LiveTests(unittest.TestCase):
+    def test_shared_bytes_and_sample_clock(self):
+        inbox, stt = queue.Queue(4), FakeSTT()
+        fanout = AudioFanout(inbox, stt)
+        first, second = bytes(960), bytes([1, 0])*480
+        self.assertEqual(fanout.feed(first), 0)
+        self.assertAlmostEqual(fanout.feed(second), 0.03)
+        self.assertEqual(inbox.get(), ('audio', 0.0, first))
+        self.assertEqual(inbox.get(), ('audio', 0.03, second))
+        self.assertEqual(stt.chunks, [first, second])
+
+    def test_backpressure_stops_without_silent_drop(self):
+        inbox, stt = queue.Queue(1), FakeSTT()
+        fanout = AudioFanout(inbox, stt)
+        fanout.feed(bytes(960))
+        with self.assertRaises(RuntimeError):
+            fanout.feed(bytes(960))
+        self.assertEqual(fanout.samples, 480)
+        self.assertEqual(len(stt.chunks), 1)
+
+    def test_stt_failure_keeps_asd_feed(self):
+        inbox, stt = queue.Queue(4), FakeSTT()
+        with patch.object(stt, 'feed', side_effect=RuntimeError('연결 끊김')):
+            fanout = AudioFanout(inbox, stt)
+            fanout.feed(bytes(960))
+            fanout.feed(bytes(960))
+        self.assertEqual(inbox.qsize(), 2)
+        self.assertEqual(fanout.stt_error, '연결 끊김')
+
+    def test_worker_drains_final_speaker_into_matcher(self):
+        event = dict(t_start=0, t_end=1, track_id=0, score=0.9, bbox=(0,0,100,100))
+        class Adapter:
+            def audio(self, pcm, timestamp):
+                return []
+            def finish(self):
+                return [event]
+        inbox, outbox = queue.Queue(4), queue.Queue(4)
+        inbox.put(('audio', 0, bytes(960)))
+        inbox.put(None)
+        worker = ASDWorker(Adapter(), inbox, outbox)
+        worker.start()
+        worker.join(2)
+        self.assertFalse(worker.is_alive())
+        self.assertIsNone(worker.error)
+        pipeline = Pipeline()
+        pipeline.push_speaker(outbox.get_nowait())
+        pipeline.push_caption(dict(t_start=0, t_end=1, text='발언'), received_at=2)
+        self.assertIsNotNone(pipeline.snapshot(2)['captions'][0]['color'])
+
+    def test_adapter_uses_source_time_not_processing_time(self):
+        adapter = ASDAdapter.__new__(ASDAdapter)
+        adapter.origin = 500
+        adapter.audio_end = adapter.video_end = 1
+        adapter.emitted_end = 0
+        adapter.settings = dict(evaluate_interval=0.3, min_window=0.3,
+                                window_seconds=1.5, face_max_age=0.5, min_face_width=64)
+        adapter.boxes = {7: ((1,2,100,100), 1)}
+        adapter.speech = deque([(0,1)])
+        adapter.detector = object()
+        result = {7: (np.array([500.4,500.44]), np.array([0.9,0.8]), np.array([True,True]))}
+        with patch('asd.pipeline_adapter.asd_patches.evaluate_frames', return_value=result):
+            events = adapter._evaluate()
+            self.assertAlmostEqual(events[0]['t_start'], 0.4)
+            self.assertAlmostEqual(events[0]['t_end'], 0.44)
+            self.assertEqual(events[0]['track_id'], 7)
+            self.assertEqual(adapter._evaluate(), [])
+
+    def test_worker_exposes_failure(self):
+        class Adapter:
+            def video(self, frame, timestamp):
+                raise RuntimeError('검출 실패')
+        inbox = queue.Queue(2)
+        inbox.put(('video', 0, None))
+        worker = ASDWorker(Adapter(), inbox, queue.Queue(2))
+        worker.start()
+        worker.join(2)
+        self.assertEqual(worker.error, '검출 실패')
+
+class CommandTests(unittest.TestCase):
+    def test_full_command_with_fake_devices_and_stt(self):
+        import importlib.util
+        import contextlib
+        import io
+        import time
+        import types
+        path = Path(__file__).resolve().parents[1] / 'scripts/run_pipeline.py'
+        spec = importlib.util.spec_from_file_location('pipeline_command_test', path)
+        command = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(command)
+        chunks = []
+        class Mic:
+            def start_stream(self): pass
+            def stop_stream(self): pass
+            def close(self): pass
+            def read(self, frames, **kwargs):
+                time.sleep(frames/16000)
+                return bytes(frames*2)
+        class PA:
+            def open(self, **kwargs): return Mic()
+            def terminate(self): pass
+        class Camera:
+            def isOpened(self): return True
+            def set(self, *args): pass
+            def release(self): pass
+            def read(self):
+                time.sleep(0.03)
+                return True, np.zeros((10,10,3), dtype=np.uint8)
+        class Adapter:
+            def __init__(self, *args): pass
+            def set_origin(self, origin): pass
+            def video(self, frame, timestamp): return []
+            def audio(self, pcm, timestamp):
+                return [dict(t_start=timestamp, t_end=timestamp+len(pcm)/32000,
+                             track_id=42, score=0.9, bbox=(0,0,100,100))]
+            def finish(self): return []
+        class Client:
+            def __init__(self, **kwargs): pass
+            def start(self): pass
+            def feed(self, pcm): chunks.append(pcm)
+            def poll(self): return []
+            def finish(self): return [dict(t_start=0, t_end=0.06, text='마지막 발언')]
+            def abort(self): pass
+        output = io.StringIO()
+        with patch.object(command, 'ASDAdapter', Adapter), patch.object(command, 'ClovaSTT', Client), \
+             patch.object(command.cv2, 'VideoCapture', return_value=Camera()), \
+             patch.dict(sys.modules, {'pyaudio': types.SimpleNamespace(PyAudio=PA, paInt16=8)}), \
+             patch.object(sys, 'argv', ['run_pipeline.py', '--duration', '0.15']), \
+             contextlib.redirect_stdout(output):
+            self.assertEqual(command.main(), 0)
+        self.assertGreater(len(chunks), 0)
+        self.assertIn('마지막 발언', output.getvalue())
+        self.assertIn('#3BE8B0', output.getvalue())
+        self.assertIn('track_id=42', output.getvalue())
+
+
+if __name__ == '__main__':
+    unittest.main()
