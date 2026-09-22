@@ -48,6 +48,37 @@ class FakeChannel:
         return lambda requests, **kw: FakeCall(requests)
 
 
+class RotatingCall(FakeCall):
+    count = 0
+
+    def __iter__(self):
+        session = RotatingCall.count
+        RotatingCall.count += 1
+        first = next(self.requests)
+        assert first.type == pb.CONFIG
+        yield response({'config': {'status': 'Success'}})
+        for req in self.requests:
+            if json.loads(req.data.extra_contents)['epFlag']:
+                yield response({'transcription': {
+                    'text': f'{session + 1}번 연결', 'startTimestamp': 10,
+                    'endTimestamp': 50, 'epFlag': True}})
+                return
+
+
+class RetryingChannel(FakeChannel):
+    def __init__(self):
+        self.calls = 0
+
+    def stream_stream(self, *args, **kwargs):
+        self.calls += 1
+        if self.calls == 1:
+            def close_before_audio(requests, **kw):
+                next(requests)
+                return iter([response({'config': {'status': 'Success'}})])
+            return close_before_audio
+        return lambda requests, **kw: FakeCall(requests)
+
+
 class Tests(unittest.TestCase):
     def test_timestamp_offset_and_segment_text(self):
         payload = {'transcription': {'text': ' 둘째 문장 ', 'position': 8,
@@ -82,6 +113,45 @@ class Tests(unittest.TestCase):
                 client.feed(bytes(2))
         finally:
             client.abort()
+
+    @patch.dict(os.environ, {'CLOVA_STREAM_SECRET_KEY': 'test-only',
+                             'CLOVA_GRPC_URL': 'clovaspeech-gw.ncloud.com:50051'})
+    def test_rotates_connection_and_keeps_timestamp_continuous(self):
+        RotatingCall.count = 0
+        class RotatingChannel(FakeChannel):
+            def stream_stream(self, *args, **kwargs):
+                return lambda requests, **kw: RotatingCall(requests)
+        with patch('stt.client.grpc.secure_channel', return_value=RotatingChannel()):
+            client = ClovaSTT()
+            client.settings['reconnect_seconds'] = 0.15
+            client.start()
+            try:
+                client.feed(bytes(3200))
+                client.feed(bytes(3200))
+                client.feed(bytes(3200))
+                events = client.finish()
+            finally:
+                client.abort()
+        self.assertEqual([event['text'] for event in events], ['1번 연결', '2번 연결'])
+        self.assertAlmostEqual(events[0]['t_start'], 0.01)
+        self.assertAlmostEqual(events[1]['t_start'], 0.21)
+        self.assertEqual(RotatingCall.count, 2)
+
+    @patch.dict(os.environ, {'CLOVA_STREAM_SECRET_KEY': 'test-only',
+                             'CLOVA_GRPC_URL': 'clovaspeech-gw.ncloud.com:50051'})
+    def test_retries_when_stream_closes_early(self):
+        channel = RetryingChannel()
+        with patch('stt.client.grpc.secure_channel', return_value=channel):
+            client = ClovaSTT()
+            client.settings['reconnect_delay'] = 0.001
+            client.start()
+            try:
+                client.feed(bytes(3200))
+                events = client.finish()
+            finally:
+                client.abort()
+        self.assertEqual(channel.calls, 2)
+        self.assertEqual(events[0]['text'], '마지막 자막')
 
     @patch.dict(os.environ, {'CLOVA_STREAM_SECRET_KEY': ''})
     def test_missing_key_fails_before_network(self):

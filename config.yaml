@@ -3,6 +3,10 @@ stt:
   queue_chunks: 100
   connect_timeout: 10
   finish_timeout: 15
+  # CLOVA의 연결 수명(5분) 전에 스트림을 교체한다.
+  reconnect_seconds: 270
+  reconnect_attempts: 3
+  reconnect_delay: 1
   language: ko
   gap_ms: 800
   segment_ms: 3000
