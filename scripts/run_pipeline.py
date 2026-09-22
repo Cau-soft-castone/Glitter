@@ -31,14 +31,19 @@ def main():
     if not math.isfinite(args.duration) or args.duration <= 0:
         parser.error('duration은 양수여야 합니다.')
     with open(ROOT / 'config.yaml', encoding='utf-8') as f:
-        settings = yaml.safe_load(f)['live']
+        config = yaml.safe_load(f)
+    settings, asd_settings = config['live'], config['asd']   # 판정값은 asd 절 (2026-09-22 통합)
     for key, value in settings.items():
-        if key != 'model_dir' and (not isinstance(value, (int,float)) or not math.isfinite(value) or value <= 0):
+        if not isinstance(value, (int,float)) or not math.isfinite(value) or value <= 0:
             parser.error(f'config.yaml의 live.{key}는 양수여야 합니다.')
+    for key in ('eval_interval', 'eval_window', 'min_window', 'face_max_age', 'min_face_px'):
+        value = asd_settings[key]
+        if not isinstance(value, (int,float)) or not math.isfinite(value) or value <= 0:
+            parser.error(f'config.yaml의 asd.{key}는 양수여야 합니다.')
     if settings['audio_chunk_ms'] > 1000:
         parser.error('audio_chunk_ms는 1000 이하여야 합니다.')
-    if settings['window_seconds'] < settings['evaluate_interval']:
-        parser.error('window_seconds는 evaluate_interval 이상이어야 합니다.')
+    if asd_settings['eval_window'] < asd_settings['eval_interval']:
+        parser.error('asd.eval_window는 asd.eval_interval 이상이어야 합니다.')
     client = cap = mic = pa = worker = reader = None
     stop = threading.Event()
     mic_error = []
@@ -46,7 +51,7 @@ def main():
     try:
         pipeline = Pipeline()
         print('ASD 모델 준비 중…', flush=True)
-        adapter = ASDAdapter(settings, time.perf_counter())
+        adapter = ASDAdapter(asd_settings, time.perf_counter())
         if not args.no_stt:
             client = ClovaSTT(time_offset=0.0)
         if args.check:

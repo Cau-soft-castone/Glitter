@@ -75,8 +75,8 @@ class LiveTests(unittest.TestCase):
         adapter.origin = 500
         adapter.audio_end = adapter.video_end = 1
         adapter.emitted_end = 0
-        adapter.settings = dict(evaluate_interval=0.3, min_window=0.3,
-                                window_seconds=1.5, face_max_age=0.5, min_face_width=64)
+        adapter.settings = dict(eval_interval=0.3, min_window=0.3,
+                                eval_window=1.5, face_max_age=0.5, min_face_px=64)
         adapter.boxes = {7: ((1,2,100,100), 1)}
         adapter.speech = deque([(0,1)])
         adapter.detector = object()

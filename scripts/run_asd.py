@@ -46,6 +46,7 @@ from collections import defaultdict
 
 import cv2
 import numpy as np
+import yaml
 
 from deeptalk_asd import (
     ASDDetectorFactory, VideoFrame, VideoBufferType, AudioFrame, TurnState,
@@ -58,7 +59,10 @@ import asd_patches  # findings.md §J 제안 1·2 (25fps 격자 리샘플 + 학�
 AUDIO_SAMPLE_RATE = 16000
 AUDIO_CHUNK_MS = 30
 AUDIO_CHUNK_SAMPLES = int(AUDIO_SAMPLE_RATE * AUDIO_CHUNK_MS / 1000)
-SPEAKING_PERSIST_SEC = 0.5
+_ROOT = pathlib.Path(__file__).resolve().parents[1]
+with open(_ROOT / "config.yaml", encoding="utf-8") as _f:
+    CFG = yaml.safe_load(_f)["asd"]          # 판정 튜닝값은 config.yaml 한 곳 (2026-09-22 통합)
+SPEAKING_PERSIST_SEC = CFG["persist"]
 EVAL_PREFIX_TRIM_SEC = 0.05
 EVAL_SUFFIX_TRIM_SEC = 0.05
 EVAL_MIN_CORE_SEC = 0.6
@@ -68,7 +72,7 @@ COLOR_SPEAKING = (0, 255, 0)          # green (BGR) - primary speaker
 COLOR_SPEAKING_2 = (255, 165, 0)      # blue - secondary speaker
 COLOR_SILENT = (0, 0, 255)            # red - not speaking
 COLOR_SMALL = (128, 128, 128)         # gray - min-face 미만(무시)
-DEFAULT_CACHE = os.path.expanduser("~/.cache/deeptalk_asd")
+DEFAULT_CACHE = os.path.expanduser(CFG["model_dir"])
 
 
 # ── 说话 상태 추적 (데모와 동일 로직, primary/secondary 구분) ──
@@ -615,20 +619,20 @@ def main():
     ap.add_argument("--duration", type=float, default=0, help="webcam 최대 녹화 초 (0=무제한)")
     ap.add_argument("--headless", action="store_true", help="화면 표시 없이 (원격/CI)")
     # ── 후처리 개선 옵션 ──
-    ap.add_argument("--speaking-threshold", type=float, default=0.4,
+    ap.add_argument("--speaking-threshold", type=float, default=CFG["speaking_threshold"],
                     help="이 점수 이상만 '말하는 중'으로 인정 (0=원래동작, 기본 0.4)")
-    ap.add_argument("--min-face", type=float, default=64,
+    ap.add_argument("--min-face", type=float, default=CFG["min_face_px"],
                     help="이 폭(px) 미만 얼굴은 하이라이트 제외 (기본 64)")
-    ap.add_argument("--hold", type=float, default=0.8,
+    ap.add_argument("--hold", type=float, default=CFG["hold"],
                     help="공간 기반 발화상태 유지 초 (0=끄기, 기본 0.8) — ID흔들림 깜빡임 완화")
     # ── 판정 방식 (§J.3 제안 4) ──
     ap.add_argument("--judge", choices=["sliding", "utterance"], default="sliding",
                     help="sliding=발화 중 주기적 슬라이딩 평가+히스테리시스 / utterance=원래(발화당 스칼라 1개)")
-    ap.add_argument("--eval-window", type=float, default=1.0, help="슬라이딩 평가 창(초)")
-    ap.add_argument("--eval-recent", type=float, default=0.5, help="창 안에서 점수로 쓸 최근 구간(초)")
-    ap.add_argument("--eval-interval", type=float, default=0.3, help="평가 주기(초)")
-    ap.add_argument("--on-thr", type=float, default=0.4, help="켜짐 임계(프레임 점수 F1 최대점)")
-    ap.add_argument("--off-thr", type=float, default=0.0, help="꺼짐 임계(히스테리시스)")
+    ap.add_argument("--eval-window", type=float, default=CFG["eval_window"], help="슬라이딩 평가 창(초)")
+    ap.add_argument("--eval-recent", type=float, default=CFG["eval_recent"], help="창 안에서 점수로 쓸 최근 구간(초)")
+    ap.add_argument("--eval-interval", type=float, default=CFG["eval_interval"], help="평가 주기(초)")
+    ap.add_argument("--on-thr", type=float, default=CFG["on_thr"], help="켜짐 임계(프레임 점수 F1 최대점)")
+    ap.add_argument("--off-thr", type=float, default=CFG["off_thr"], help="꺼짐 임계(히스테리시스)")
     ap.add_argument("--no-silence-clear", action="store_true",
                     help="발화 종료 후에도 마지막 점수를 유지(원래 동작). 기본은 hold 후 해제")
     ap.add_argument("--patch", choices=["all", "resample", "crop", "none"], default="all",

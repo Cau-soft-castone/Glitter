@@ -24,14 +24,18 @@ class Pipeline:
     def __init__(self, config_path=None):
         path = config_path or Path(__file__).resolve().parents[2] / 'config.yaml'
         with open(path, encoding='utf-8') as f:
-            self.settings = yaml.safe_load(f)['pipeline']
+            config = yaml.safe_load(f)
+        self.settings = config['pipeline']
+        # 화자 점수 임계는 asd 절과 공유한다 (2026-09-22 통합). 점수는 로짓이라 0~1 범위 검사를 하지 않는다.
+        self.score_threshold = config['asd']['on_thr']
+        if not isinstance(self.score_threshold, (int, float)) or not math.isfinite(self.score_threshold):
+            raise ValueError('asd.on_thr는 유한한 숫자여야 합니다.')
         for name in ('history_seconds', 'caption_seconds', 'max_history_events', 'max_captions'):
             value = self.settings[name]
             if not isinstance(value, (int, float)) or not math.isfinite(value) or value <= 0:
                 raise ValueError(f'{name}는 양수여야 합니다.')
-        for name in ('score_threshold', 'min_coverage'):
-            if not 0 <= self.settings[name] <= 1:
-                raise ValueError(f'{name}는 0~1 범위여야 합니다.')
+        if not 0 <= self.settings['min_coverage'] <= 1:
+            raise ValueError('min_coverage는 0~1 범위여야 합니다.')
         if not self.settings['colors']:
             raise ValueError('화자 색상이 필요합니다.')
         self._history = deque()
@@ -82,7 +86,7 @@ class Pipeline:
         for event, _ in self._captions:
             # 보관 기한보다 늦은 자막에는 불완전한 기록으로 색을 추측하지 않는다.
             track = None if event['t_start'] < self._history_floor else match_speaker(
-                event, list(self._history), score_threshold=self.settings['score_threshold'],
+                event, list(self._history), score_threshold=self.score_threshold,
                 min_coverage=self.settings['min_coverage'])
             # 같은 추적 ID는 세션 내 고정 색. 재식별과 색상 재할당은 3단계.
             color = self._colors.get(track)

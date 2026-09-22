@@ -14,6 +14,7 @@ from . import asd_patches
 
 class ASDAdapter:
     def __init__(self, settings, origin):
+        """settings 는 config.yaml 의 asd 절 (eval_interval / eval_window / min_window / face_max_age / min_face_px / model_dir)."""
         self.settings = settings
         self.origin = origin
         self.audio_end = self.video_end = self.emitted_end = 0.0
@@ -56,17 +57,17 @@ class ASDAdapter:
 
     def _evaluate(self, final=False):
         end = min(self.audio_end, self.video_end)
-        if end - self.emitted_end < (0 if final else self.settings['evaluate_interval']):
+        if end - self.emitted_end < (0 if final else self.settings['eval_interval']):
             return []
         if end <= self.emitted_end or end < self.settings['min_window']:
             return []
-        start = max(0, end - self.settings['window_seconds'])
+        start = max(0, end - self.settings['eval_window'])
         result = asd_patches.evaluate_frames(self.detector, self.origin + start, self.origin + end)
         events = []
         # 같은 프레임 시각의 박스를 사용하도록 최근 박스의 유효 시간을 제한한다.
         for track, (timeline, scores, valid) in result.items():
             box, seen = self.boxes.get(int(track), (None, -float('inf')))
-            if box is None or end-seen > self.settings['face_max_age'] or box[2] < self.settings['min_face_width']:
+            if box is None or end-seen > self.settings['face_max_age'] or box[2] < self.settings['min_face_px']:
                 continue
             for timestamp, score, usable in zip(timeline, scores, valid):
                 left = max(self.emitted_end, float(timestamp)-self.origin)
@@ -78,7 +79,7 @@ class ASDAdapter:
                 events.append({'t_start': left, 't_end': right, 'track_id': int(track),
                                'score': float(score), 'bbox': tuple(float(v) for v in box)})
         self.emitted_end = end
-        cutoff = end - self.settings['window_seconds']
+        cutoff = end - self.settings['eval_window']
         while self.speech and self.speech[0][1] < cutoff:
             self.speech.popleft()
         self.boxes = {k:v for k,v in self.boxes.items() if end-v[1] <= self.settings['face_max_age']}

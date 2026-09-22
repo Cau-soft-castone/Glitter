@@ -1,3 +1,11 @@
+# 튜닝값은 이 파일 한 곳에만 둔다 (CLAUDE.md). 절 = 담당 = 그 값을 읽는 코드.
+#   stt      은찬  src/stt/client.py
+#   asd      상민  scripts/run_asd.py, src/asd/pipeline_adapter.py, src/pipeline/core.py(on_thr 참조)
+#   live     은찬  scripts/run_pipeline.py — 장치·큐·종료만. 판정값은 asd 절을 읽는다
+#   pipeline 은찬  src/pipeline/core.py — 자막 매칭·표시만. 임계값은 asd.on_thr 를 읽는다
+#   eval     상민  라벨링 규칙·평가 스크립트 — 집계 기준만. 얼굴 폭은 asd.min_face_px 를 읽는다
+# 2026-09-22 미팅 결정으로 중복값 통합 (docs/meeting_2026-09-22.md 3-7)
+
 stt:
   chunk_ms: 100
   queue_chunks: 100
@@ -11,17 +19,22 @@ stt:
   gap_ms: 800
   segment_ms: 3000
 
-# 파이프라인 뼈대용 임시값. 실제 평가 영상으로 조정해야 한다.
-pipeline:
-  score_threshold: 0.5
-  min_coverage: 0.6
-  history_seconds: 30
-  max_history_events: 10000
-  caption_seconds: 5
-  max_captions: 3
-  colors: ['#3BE8B0', '#FFB347', '#67B7FF', '#EF85FF', '#FFF176', '#FF7F91']
+# 화자 판정 튜닝. 근거는 docs/findings.md §M (AVA 실측). 점수는 로짓이며 확률이 아니다.
+asd:
+  model_dir: ~/.cache/deeptalk_asd
+  on_thr: 0.4            # 켜짐 임계. AVA 프레임 점수 F1 최대점 (§M.4). 자막 매칭 임계로도 사용
+  off_thr: 0.0           # 꺼짐 임계 (히스테리시스). on_thr 보다 낮아야 한다
+  eval_interval: 0.3     # 슬라이딩 평가 주기(초)
+  eval_window: 1.0       # 평가 창(초). 1.5~2.0 은 이득 없고 비용만 증가 (§M.2)
+  eval_recent: 0.5       # 창 안에서 점수로 쓰는 최근 구간(초)
+  min_window: 0.3        # 이보다 짧은 구간은 평가하지 않음
+  face_max_age: 0.5      # 이보다 오래된 얼굴 박스는 이벤트에 쓰지 않음(초)
+  min_face_px: 64        # 이 폭(px) 미만 얼굴은 판정·표시·평가에서 제외 (7.3절)
+  hold: 0.8              # 위치 기반 유지(초). track_id 가 바뀌어도 같은 자리면 켜짐 유지
+  persist: 0.5           # utterance 모드에서 마지막 판정을 유지하는 시간(초)
+  speaking_threshold: 0.4  # utterance 모드 임계 (run_asd --judge utterance 전용)
 
-# 2단계 통합 실행: 장치 입력, 큐 한도, ASD 평가 주기
+# 통합 실행: 장치 입력, 큐 한도, 종료. 판정값은 asd 절.
 live:
   audio_chunk_ms: 30
   input_queue_size: 160
@@ -30,9 +43,20 @@ live:
   camera_height: 480
   shutdown_seconds: 20
   report_interval: 1
-  model_dir: ~/.cache/deeptalk_asd
-  evaluate_interval: 0.3
-  window_seconds: 1.5
-  min_window: 0.3
-  face_max_age: 0.5
-  min_face_width: 64
+
+# 자막–화자 매칭·표시. 화자 점수 임계는 asd.on_thr.
+pipeline:
+  min_coverage: 0.6
+  history_seconds: 30
+  max_history_events: 10000
+  caption_seconds: 5
+  max_captions: 3
+  colors: ['#3BE8B0', '#FFB347', '#67B7FF', '#EF85FF', '#FFF176', '#FF7F91']
+
+# 라벨링 규칙·평가 집계 (docs/labeling_rules.md, docs/eval_scripts.md, 2026-09-21 확정)
+eval:
+  utterance_gap_s: 0.5        # 같은 화자가 이만큼 쉬면 발화 구간 분리. VAD 종료 판정(무음 500ms)과 동일
+  min_speech_s: 0.3           # 이보다 짧은 단발은 발화가 아니라 backchannel 태그. asd.eval_interval 과 동일
+  overlap_min_s: 0.3          # 겹침이 이보다 짧으면 전환 겹침, 동시 발화로 세지 않음 (평가 집계용. 표시는 9/22 결정대로 일단 겹치면 무색)
+  boundary_tolerance_s: 0.2   # 오경보율 계산 시 정답 경계 앞뒤로 세지 않는 유예
+  latency_report: p90         # NFR-03 500ms 판정에 쓰는 통계
