@@ -99,6 +99,30 @@ class LiveTests(unittest.TestCase):
         worker.join(2)
         self.assertEqual(worker.error, '검출 실패')
 
+    def test_worker_finish_discards_video_backlog_but_processes_audio(self):
+        seen = []
+        class Adapter:
+            def audio(self, pcm, timestamp):
+                seen.append(('audio', timestamp))
+                return []
+            def video(self, frame, timestamp):
+                seen.append(('video', timestamp))
+                return []
+            def finish(self):
+                seen.append(('finish',))
+                return []
+        inbox, outbox = queue.Queue(8), queue.Queue(8)
+        inbox.put(('video', 1.0, None))
+        inbox.put(('audio', 1.0, bytes(960)))
+        inbox.put(('video', 1.1, None))
+        worker = ASDWorker(Adapter(), inbox, outbox)
+        worker.request_finish()
+        worker.start()
+        worker.join(2)
+        self.assertFalse(worker.is_alive())
+        self.assertIsNone(worker.error)
+        self.assertEqual(seen, [('audio', 1.0), ('finish',)])
+
 class CommandTests(unittest.TestCase):
     def test_full_command_with_fake_devices_and_stt(self):
         import importlib.util
@@ -147,13 +171,14 @@ class CommandTests(unittest.TestCase):
         with patch.object(command, 'ASDAdapter', Adapter), patch.object(command, 'ClovaSTT', Client), \
              patch.object(command.cv2, 'VideoCapture', return_value=Camera()), \
              patch.dict(sys.modules, {'pyaudio': types.SimpleNamespace(PyAudio=PA, paInt16=8)}), \
-             patch.object(sys, 'argv', ['run_pipeline.py', '--duration', '0.15']), \
+             patch.object(sys, 'argv', ['run_pipeline.py', '--duration', '0.24']), \
              contextlib.redirect_stdout(output):
             self.assertEqual(command.main(), 0)
         self.assertGreater(len(chunks), 0)
         self.assertIn('마지막 발언', output.getvalue())
         self.assertIn('#3BE8B0', output.getvalue())
         self.assertIn('track_id=42', output.getvalue())
+        self.assertIn('"active": [{"track_id": 42', output.getvalue())
 
 
 if __name__ == '__main__':

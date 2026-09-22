@@ -26,6 +26,26 @@ def main():
     print('동시 발화는 무색:', json.dumps(pipeline.snapshot(7), ensure_ascii=False))
     print('표시 기한 경과:', json.dumps(pipeline.snapshot(13), ensure_ascii=False))
 
+    stable = Pipeline()
+    def feed(index, score):
+        event = speaker(0, index * .04, (index + 1) * .04)
+        event['score'] = score
+        stable.push_speaker(event)
+    feed(0, .9)
+    print('1프레임: 아직 소등:', json.dumps(stable.snapshot(.04), ensure_ascii=False))
+    for index in (1, 2):
+        feed(index, .9)
+    print('3프레임 연속: 점등:', json.dumps(stable.snapshot(.12), ensure_ascii=False))
+    feed(3, -.5)
+    print('잠깐 낮은 점수: 유지:', json.dumps(stable.snapshot(.16), ensure_ascii=False))
+    for index in range(4, 8):
+        feed(index, -.5)
+    print('5프레임 연속 낮음: 소등:', json.dumps(stable.snapshot(.32), ensure_ascii=False))
+    for index in range(8, 11):
+        feed(index, .9)
+    print('다시 발언: 점등:', json.dumps(stable.snapshot(.44), ensure_ascii=False))
+    print('새 판정 없음: 만료:', json.dumps(stable.snapshot(1.3), ensure_ascii=False))
+
 
 if __name__ == '__main__':
     main()

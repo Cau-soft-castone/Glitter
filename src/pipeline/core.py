@@ -1,7 +1,7 @@
 """입력 장치와 무관한 파이프라인 뼈대.
 
 단일 조정 스레드에서 push_speaker / push_caption / snapshot을 호출한다.
-호출자는 생산자 결과를 큐로 전달하고 단일 스레드에서 소비해야 한다. 현재 테두리 판정(active)은 구현하지 않는다.
+호출자는 생산자 결과를 큐로 전달하고 단일 스레드에서 소비해야 한다. 점등 상태는 연속 ASD 프레임과 유효 시간으로 안정화한다.
 """
 import math
 from collections import deque
@@ -12,6 +12,7 @@ import yaml
 
 from .events import CaptionEvent, DisplayState, SpeakerEvent
 from .matcher import match_speaker
+from .stabilizer import SpeakerStabilizer
 
 
 def validate_interval(event):
@@ -38,6 +39,7 @@ class Pipeline:
             raise ValueError('min_coverage는 0~1 범위여야 합니다.')
         if not self.settings['colors']:
             raise ValueError('화자 색상이 필요합니다.')
+        self._display = SpeakerStabilizer(self.settings['display'])
         self._history = deque()
         self._colors = {}
         self._captions = deque(maxlen=int(self.settings['max_captions']))
@@ -53,6 +55,7 @@ class Pipeline:
         track = event['track_id']
         if track not in self._colors and len(self._colors) < len(self.settings['colors']):
             self._colors[track] = self.settings['colors'][len(self._colors)]
+        self._display.push(event, self._now)
         self._history.append(deepcopy(event))
         while len(self._history) > int(self.settings['max_history_events']):
             removed = self._history.popleft()
@@ -91,4 +94,4 @@ class Pipeline:
             # 같은 추적 ID는 세션 내 고정 색. 재식별과 색상 재할당은 3단계.
             color = self._colors.get(track)
             captions.append({'text': event['text'], 'color': color})
-        return {'active': [], 'captions': captions}
+        return {'active': self._display.snapshot(now, self.color_for), 'captions': captions}
