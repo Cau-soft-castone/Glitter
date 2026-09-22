@@ -219,17 +219,15 @@ __marimo__/
 
 # Glitter
 .env
-data/
 *.mp4
 *.onnx
 *.pth
-# Glitter
-.env
-data/
-*.mp4
-*.onnx
 scripts/results/
 .DS_Store
 
 # InspireFace 실행 시 생성되는 로컬 세션 파일
 /:memory:.ses
+
+# data/ 는 영상·오디오라 무시하되, 정답 라벨(텍스트)만 커밋한다 (docs/data_formats.md 결정 1)
+data/*
+!data/labels/
