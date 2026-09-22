@@ -2,7 +2,7 @@
 
 feed()는 네트워크 응답을 기다리지 않는다. poll()은 준비된 자막만 반환한다.
 시간은 입력 음성 시작 기준 초이며 time_offset으로 공통 시간축에 맞춘다.
-한 인스턴스는 한 스트림에만 사용하고 종료 후에는 새 인스턴스를 만든다.
+한 인스턴스 안에서 CLOVA의 5분 연결 제한 전에 스트림을 자동 교체한다.
 """
 import json
 import math
@@ -20,6 +20,10 @@ from . import nest_pb2 as pb
 
 ROOT = Path(__file__).resolve().parents[2]
 TARGET = "clovaspeech-gw.ncloud.com:50051"
+
+
+class _StreamEnded(RuntimeError):
+    """마지막 응답 없이 스트림이 닫혀 재연결이 필요한 상태."""
 
 
 class CaptionEvent(TypedDict):
@@ -68,12 +72,18 @@ class ClovaSTT:
             raise STTError(f"CLOVA_GRPC_URL은 {TARGET}이어야 합니다.")
         with open(config_path or ROOT / "config.yaml", encoding="utf-8") as f:
             self.settings = yaml.safe_load(f)["stt"]
-        for key in ("chunk_ms", "queue_chunks", "connect_timeout", "finish_timeout", "gap_ms", "segment_ms"):
+        for key in ("chunk_ms", "queue_chunks", "connect_timeout", "finish_timeout",
+                    "reconnect_seconds", "reconnect_attempts", "reconnect_delay",
+                    "gap_ms", "segment_ms"):
             value = self.settings[key]
             if not isinstance(value, (int, float)) or not math.isfinite(value) or value <= 0:
                 raise STTError(f"config.yaml의 {key}는 양수여야 합니다.")
         if self.settings["language"] not in ("ko", "en", "ja"):
             raise STTError("지원하지 않는 STT 언어입니다.")
+        if self.settings["reconnect_seconds"] >= 300:
+            raise STTError("reconnect_seconds는 CLOVA 연결 제한보다 짧은 300 미만이어야 합니다.")
+        if int(self.settings["reconnect_attempts"]) != self.settings["reconnect_attempts"]:
+            raise STTError("reconnect_attempts는 양의 정수여야 합니다.")
         self.offset = float(time_offset)
         if not math.isfinite(self.offset):
             raise STTError("time_offset은 유한한 초 단위 숫자여야 합니다.")
@@ -87,6 +97,8 @@ class ClovaSTT:
         self._call = None
         self._error = None
         self._finished = False
+        self._queued_session_samples = 0
+        self._feed_lock = threading.Lock()
 
     def _check(self):
         if self._error:
@@ -113,11 +125,18 @@ class ClovaSTT:
             return
         if len(pcm) > 32000:
             raise ValueError("한 번에 1초(32000 bytes) 이하의 PCM을 전달해 주세요.")
-        try:
-            self._audio.put_nowait(pcm)
-        except queue.Full as exc:
-            self.abort()
-            raise STTError("STT 전송이 지연되어 음성 버퍼가 찼습니다. 다시 시작해 주세요.") from exc
+        with self._feed_lock:
+            self._queued_session_samples += len(pcm) // 2
+            rotate_after = self._queued_session_samples >= int(
+                16000 * self.settings["reconnect_seconds"])
+            if rotate_after:
+                self._queued_session_samples = 0
+            try:
+                # PCM과 교체 표식을 한 큐 항목으로 넣어 둘 중 하나만 들어가는 일을 막는다.
+                self._audio.put_nowait((pcm, rotate_after))
+            except queue.Full as exc:
+                self.abort()
+                raise STTError("STT 전송이 지연되어 음성 버퍼가 찼습니다. 다시 시작해 주세요.") from exc
 
     def poll(self):
         self._check()
@@ -128,7 +147,7 @@ class ClovaSTT:
             except queue.Empty:
                 return result
 
-    def _requests(self):
+    def _requests(self, session_ready, state):
         config = {
             "transcription": {"language": self.settings["language"]},
             "semanticEpd": {"skipEmptyText": False, "useWordEpd": True,
@@ -137,52 +156,84 @@ class ClovaSTT:
         }
         yield pb.NestRequest(type=pb.CONFIG, config=pb.NestConfig(config=json.dumps(config)))
         # 설정 응답을 받은 뒤에 음성 전송을 시작한다.
-        while not self._ready.wait(0.1):
+        while not session_ready.wait(0.1):
             if self._stop.is_set():
                 return
         seq = 0
         while not self._stop.is_set():
             try:
-                pcm = self._audio.get(timeout=0.1)
+                item = self._audio.get(timeout=0.1)
             except queue.Empty:
                 continue
+            final = item is None
+            pcm, rotate_after = (b"", False) if final else item
+            state["samples"] += len(pcm) // 2
+            state["finished"] = final
             seq += 1
-            final = pcm is None
             yield pb.NestRequest(type=pb.DATA, data=pb.NestData(
                 chunk=b"" if final else pcm,
                 extra_contents=json.dumps({"seqId": seq, "epFlag": final})))
-            if final:
+            if final or rotate_after:
+                if rotate_after:
+                    seq += 1
+                    yield pb.NestRequest(type=pb.DATA, data=pb.NestData(
+                        chunk=b"", extra_contents=json.dumps({"seqId": seq, "epFlag": True})))
                 # 반이중 종료 전에 마지막 자막과 epFlag 응답을 기다린다.
-                while not self._flushed.wait(0.1):
+                while not state["flushed"].wait(0.1):
                     if self._stop.is_set():
                         return
                 return
 
+    def _receive_session(self, session_offset, state):
+        session_ready = threading.Event()
+        with grpc.secure_channel(TARGET, grpc.ssl_channel_credentials()) as channel:
+            self._channel = channel
+            call = channel.stream_stream(
+                "/com.nbp.cdncp.nest.grpc.proto.v1.NestService/recognize",
+                request_serializer=pb.NestRequest.SerializeToString,
+                response_deserializer=pb.NestResponse.FromString)
+            self._call = call(self._requests(session_ready, state),
+                              metadata=(("authorization", f"Bearer {self._secret}"),))
+            for response in self._call:
+                payload = json.loads(response.contents)
+                event = parse_caption(payload, session_offset)
+                if payload.get("config", {}).get("status") == "Success":
+                    session_ready.set()
+                    self._ready.set()
+                if event:
+                    self._captions.put_nowait(event)
+                trans = payload.get("transcription") or payload.get("config") or {}
+                if trans.get("epFlag") is True:
+                    state["flushed"].set()
+                    break
+            if not state["flushed"].is_set() and not self._stop.is_set():
+                raise _StreamEnded("CLOVA 연결이 마지막 응답 전에 종료됐습니다.")
+        return state
+
     def _receive(self):
+        session_offset = self.offset
+        retries = 0
         try:
-            with grpc.secure_channel(TARGET, grpc.ssl_channel_credentials()) as channel:
-                self._channel = channel
-                call = channel.stream_stream(
-                    "/com.nbp.cdncp.nest.grpc.proto.v1.NestService/recognize",
-                    request_serializer=pb.NestRequest.SerializeToString,
-                    response_deserializer=pb.NestResponse.FromString)
-                self._call = call(self._requests(), metadata=(("authorization", f"Bearer {self._secret}"),))
-                for response in self._call:
-                    payload = json.loads(response.contents)
-                    event = parse_caption(payload, self.offset)
-                    if payload.get("config", {}).get("status") == "Success":
-                        self._ready.set()
-                    if event:
-                        self._captions.put_nowait(event)
-                    trans = payload.get("transcription") or payload.get("config") or {}
-                    if trans.get("epFlag") is True:
+            while not self._stop.is_set():
+                state = {"samples": 0, "finished": False, "flushed": threading.Event()}
+                try:
+                    self._receive_session(session_offset, state)
+                    session_offset += state["samples"] / 16000
+                    retries = 0
+                    if state["finished"]:
                         self._flushed.set()
-                        break
-                if not self._flushed.is_set() and not self._stop.is_set():
-                    raise STTError("CLOVA 연결이 마지막 응답 전에 종료됐습니다.")
-        except grpc.RpcError as exc:
-            if not self._stop.is_set():
-                self._error = f"CLOVA 연결 오류({exc.code().name}). 인증 키와 인터넷 연결을 확인해 주세요."
+                        return
+                except (grpc.RpcError, _StreamEnded) as exc:
+                    session_offset += state["samples"] / 16000
+                    retries += 1
+                    if retries > int(self.settings["reconnect_attempts"]):
+                        if isinstance(exc, grpc.RpcError):
+                            detail = f"{exc.code().name}"
+                        else:
+                            detail = str(exc)
+                        raise STTError(f"CLOVA 자동 재연결에 실패했습니다({detail}).") from exc
+                    if self._stop.wait(self.settings["reconnect_delay"]):
+                        return
         except Exception as exc:
             self._error = "자막 소비가 지연되어 버퍼가 찼습니다." if isinstance(exc, queue.Full) else str(exc).replace(self._secret, "[비공개]")
         finally:
