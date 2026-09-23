@@ -83,6 +83,21 @@ class Pipeline:
         """현재 세션에서 배정한 색. 팔레트 초과 또는 미등록 ID는 None."""
         return self._colors.get(track_id)
 
+    def step(self, now: float, *, speakers=(), captions=()) -> DisplayState:
+        """ASD·STT 결과를 받아 UI에 전달할 상태를 만든다.
+
+        now와 이벤트 시간은 같은 세션 시작 기준 초를 사용한다.
+        조정 스레드에서 호출하며, 입력이 없어도 호출해야 표시가 만료된다.
+        장치 읽기·모델 실행·API 호출·화면 그리기는 각 담당 모듈이 맡는다.
+        늦게 도착한 결과는 기존 기록과 합쳐 다음 상태에 반영한다.
+        """
+        self._advance(now)
+        for event in speakers:
+            self.push_speaker(event)
+        for event in captions:
+            self.push_caption(event, received_at=now)
+        return self.snapshot(now)
+
     def snapshot(self, now: float) -> DisplayState:
         self._advance(now)
         captions = []
