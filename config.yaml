@@ -51,6 +51,14 @@ pipeline:
   max_history_events: 10000
   caption_seconds: 5
   max_captions: 3
+  # 원시 로짓 기준. 연속 프레임 수는 snapshot 호출 횟수가 아니다.
+  display:
+    on_threshold: 0.5
+    off_threshold: 0.3
+    on_frames: 3
+    off_frames: 5
+    max_gap_seconds: 0.12
+    stale_seconds: 0.8
   colors: ['#3BE8B0', '#FFB347', '#67B7FF', '#EF85FF', '#FFF176', '#FF7F91']
 
 # 라벨링 규칙·평가 집계 (docs/labeling_rules.md, docs/eval_scripts.md, 2026-09-21 확정)

@@ -1,7 +1,7 @@
 """입력 장치와 무관한 파이프라인 뼈대.
 
 단일 조정 스레드에서 push_speaker / push_caption / snapshot을 호출한다.
-호출자는 생산자 결과를 큐로 전달하고 단일 스레드에서 소비해야 한다. 현재 테두리 판정(active)은 구현하지 않는다.
+호출자는 생산자 결과를 큐로 전달하고 단일 스레드에서 소비해야 한다. 점등 상태는 연속 ASD 프레임과 유효 시간으로 안정화한다.
 """
 import math
 from collections import deque
@@ -12,6 +12,7 @@ import yaml
 
 from .events import CaptionEvent, DisplayState, SpeakerEvent
 from .matcher import match_speaker
+from .stabilizer import SpeakerStabilizer
 
 
 def validate_interval(event):
@@ -38,6 +39,7 @@ class Pipeline:
             raise ValueError('min_coverage는 0~1 범위여야 합니다.')
         if not self.settings['colors']:
             raise ValueError('화자 색상이 필요합니다.')
+        self._display = SpeakerStabilizer(self.settings['display'])
         self._history = deque()
         self._colors = {}
         self._captions = deque(maxlen=int(self.settings['max_captions']))
@@ -53,6 +55,7 @@ class Pipeline:
         track = event['track_id']
         if track not in self._colors and len(self._colors) < len(self.settings['colors']):
             self._colors[track] = self.settings['colors'][len(self._colors)]
+        self._display.push(event, self._now)
         self._history.append(deepcopy(event))
         while len(self._history) > int(self.settings['max_history_events']):
             removed = self._history.popleft()
@@ -80,6 +83,21 @@ class Pipeline:
         """현재 세션에서 배정한 색. 팔레트 초과 또는 미등록 ID는 None."""
         return self._colors.get(track_id)
 
+    def step(self, now: float, *, speakers=(), captions=()) -> DisplayState:
+        """ASD·STT 결과를 받아 UI에 전달할 상태를 만든다.
+
+        now와 이벤트 시간은 같은 세션 시작 기준 초를 사용한다.
+        조정 스레드에서 호출하며, 입력이 없어도 호출해야 표시가 만료된다.
+        장치 읽기·모델 실행·API 호출·화면 그리기는 각 담당 모듈이 맡는다.
+        늦게 도착한 결과는 기존 기록과 합쳐 다음 상태에 반영한다.
+        """
+        self._advance(now)
+        for event in speakers:
+            self.push_speaker(event)
+        for event in captions:
+            self.push_caption(event, received_at=now)
+        return self.snapshot(now)
+
     def snapshot(self, now: float) -> DisplayState:
         self._advance(now)
         captions = []
@@ -91,4 +109,4 @@ class Pipeline:
             # 같은 추적 ID는 세션 내 고정 색. 재식별과 색상 재할당은 3단계.
             color = self._colors.get(track)
             captions.append({'text': event['text'], 'color': color})
-        return {'active': [], 'captions': captions}
+        return {'active': self._display.snapshot(now, self.color_for), 'captions': captions}

@@ -13,6 +13,26 @@ def speaker(track, start, end, score=0.9):
 
 
 class PipelineTests(unittest.TestCase):
+    def test_step_connects_modules_and_expires_without_input(self):
+        p = Pipeline()
+        state = p.step(2, speakers=[speaker(0, 0, 2)],
+                       captions=[dict(t_start=0, t_end=2, text='연결 확인')])
+        self.assertEqual(state['captions'], [{'text': '연결 확인', 'color': p.color_for(0)}])
+        self.assertEqual(p.step(2 + p.settings['caption_seconds'])['captions'], [])
+
+    def test_step_late_asd_updates_existing_caption(self):
+        p = Pipeline()
+        state = p.step(2, captions=[dict(t_start=0, t_end=2, text='지연')])
+        self.assertIsNone(state['captions'][0]['color'])
+        state = p.step(3, speakers=[speaker(0, 0, 2)])
+        self.assertEqual(state['captions'][0]['color'], p.color_for(0))
+
+    def test_step_overlap_keeps_neutral_caption(self):
+        p = Pipeline()
+        state = p.step(2, speakers=[speaker(0, 0, 2), speaker(1, 0, 2)],
+                       captions=[dict(t_start=0, t_end=2, text='동시 발화')])
+        self.assertIsNone(state['captions'][0]['color'])
+
     def match(self, events):
         return match_speaker(dict(t_start=0, t_end=10, text='테스트'), events,
                              score_threshold=0.5, min_coverage=0.6)

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""2단계: 카메라 + 공유 마이크 → ASD/CLOVA → 자막 색 매칭 로그. UI 없음."""
+"""카메라 + 공유 마이크 → ASD/CLOVA → 화자 표시 안정화·자막 매칭 로그. UI 없음."""
 import argparse
 import json
 import math
@@ -95,17 +95,17 @@ def main():
         print(f'통합 입력 시작: {args.duration:g}초. 두 사람이 번갈아 말해 보세요. 별도 창 없음 / 종료 Ctrl+C', flush=True)
         last_state = None
         last_report = -float('inf')
+        dropped_video = 0
         reported_error = False
         seen_tracks = set()
-        def collect():
+        def collect(final_captions=()):
             nonlocal client, last_state, reported_error
+            speakers = []
+            captions = list(final_captions)
             while True:
                 try:
                     event = outbox.get_nowait()
-                    pipeline.push_speaker(event)
-                    if event['track_id'] not in seen_tracks:
-                        seen_tracks.add(event['track_id'])
-                        print(f"[화자 감지] track_id={event['track_id']} / color={pipeline.color_for(event['track_id'])} / 발화 점수 임계값은 별도 적용", flush=True)
+                    speakers.append(event)
                 except queue.Empty:
                     break
             if fanout.stt_error and not reported_error:
@@ -116,15 +116,18 @@ def main():
                     client = None
             if client:
                 try:
-                    captions = client.poll()
+                    captions.extend(client.poll())
                 except Exception as exc:
                     fanout.disable_stt(exc)
-                    captions = []
-                for caption in captions:
-                    received = time.perf_counter()-origin
-                    pipeline.push_caption(caption, received_at=received)
-                    print('[자막 수신]', json.dumps(caption, ensure_ascii=False), flush=True)
-            state = pipeline.snapshot(time.perf_counter()-origin)
+            # 모듈 연결 지점: 외부 응답 대신 공통 이벤트만 파이프라인에 전달한다.
+            state = pipeline.step(time.perf_counter()-origin, speakers=speakers, captions=captions)
+            for event in speakers:
+                if event['track_id'] not in seen_tracks:
+                    seen_tracks.add(event['track_id'])
+                    print(f"[화자 감지] track_id={event['track_id']} / color={pipeline.color_for(event['track_id'])} / 발화 점수 임계값은 별도 적용", flush=True)
+            for caption in captions:
+                print('[자막 수신]', json.dumps(caption, ensure_ascii=False), flush=True)
+            # UI 연결 지점: state를 화면 담당 모듈에 전달하면 된다. 현재는 로그로 확인한다.
             if state != last_state:
                 print('[매칭]', json.dumps(state, ensure_ascii=False), flush=True)
                 last_state = state
@@ -137,13 +140,13 @@ def main():
                 timestamp = time.perf_counter()-origin
                 if not ok:
                     raise RuntimeError('카메라 입력이 중단됐습니다.')
-                try:
-                    inbox.put_nowait(('video', timestamp, frame))
-                except queue.Full as exc:
-                    raise RuntimeError('영상/음성 처리 버퍼가 찼습니다. 실행을 중단합니다.') from exc
+                # 영상은 최신 프레임 슬롯에 넣고, 오디오 큐를 절대 점유하지 않는다.
+                # ASD가 잠시 밀리면 이전 영상 프레임이 최신 프레임으로 대체된다.
+                if worker.submit_video(timestamp, frame):
+                    dropped_video += 1
                 collect()
                 if timestamp-last_report >= settings['report_interval']:
-                    print(f'[진행] {timestamp:.1f}초 / 처리 영상 {worker.processed["video"]} / 음성 {fanout.samples/16000:.1f}초', flush=True)
+                    print(f'[진행] {timestamp:.1f}초 / 처리 영상 {worker.processed["video"]} / 건너뛴 영상 {dropped_video} / 음성 {fanout.samples/16000:.1f}초', flush=True)
                     last_report = timestamp
         except KeyboardInterrupt:
             print('종료 요청: 남은 결과를 정리합니다.', flush=True)
@@ -155,14 +158,8 @@ def main():
             mic.stop_stream()
             deadline = time.monotonic()+settings['shutdown_seconds']
             # 처리 중 결과 큐를 계속 비워 종료 시 마지막 이벤트를 잃지 않는다.
-            sentinel_sent = False
             while worker.is_alive() and time.monotonic() < deadline:
-                if not sentinel_sent:
-                    try:
-                        inbox.put_nowait(None)
-                        sentinel_sent = True
-                    except queue.Full:
-                        pass
+                worker.request_finish()
                 collect()
                 worker.join(timeout=0.02)
             if worker.is_alive():
@@ -171,14 +168,14 @@ def main():
                 raise RuntimeError(worker.error)
             collect()
             if client:
-                for caption in client.finish():
-                    pipeline.push_caption(caption, received_at=time.perf_counter()-origin)
-                    print('[마지막 자막]', json.dumps(caption, ensure_ascii=False), flush=True)
+                final_captions = client.finish()
                 client = None
-            collect()
+                collect(final_captions)
+            else:
+                collect()
         if mic_error:
             raise RuntimeError(f'마이크 입력 실패: {mic_error[0]}')
-        print('통합 실행 종료. 화자 ID/색 유지와 UI는 다음 단계입니다.', flush=True)
+        print('통합 실행 종료. active는 안정화된 화자 정보이며, 화면 렌더링·인물 재식별은 후속 단계입니다.', flush=True)
     except Exception as exc:
         print(f'파이프라인 오류: {exc}', file=sys.stderr)
         exit_code = 1
