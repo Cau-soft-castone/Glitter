@@ -238,6 +238,10 @@ API 호출 없이 터미널에서 시간 매칭·동시 발화 무색 처리·�
 
 # CLOVA 호출 없이 카메라/마이크/ASD만 점검
 ./.venv/bin/python scripts/run_pipeline.py --duration 10 --no-stt
+
+# 영상 파일을 처음부터 끝까지 재현 가능하게 처리하고 결과를 저장
+./.venv/bin/python scripts/run_pipeline.py --source data/eval/sample.mp4 --tag sample --no-stt
+# --duration N 을 붙이면 파일의 앞 N초만 처리한다. --no-stt를 빼면 CLOVA 사용 요금이 발생한다.
 ```
 
 **별도 영상 창은 열리지 않는다.** 카메라와 마이크는 실제로 사용한다.
@@ -272,8 +276,8 @@ ASD 프레임 점수는 기존 `evaluate_frames` 패치를 사용하는 원시 �
 UI 담당 모듈은 이 목록을 그대로 그리면 된다. 별도 영상 창은 아직 열리지 않는다.
 ASD 판정과 외부 데이터 형식은 바꾸지 않는다.
 
-- `pipeline.display.on_threshold` 이상 **3개 연속 프레임**이면 점등한다.
-- `off_threshold` 미만 **5개 연속 프레임**이면 소등한다. 중간 점수는 현재 상태를
+- `asd.on_thr` 이상 **3개 연속 프레임**이면 점등한다.
+- `asd.off_thr` 미만 **5개 연속 프레임**이면 소등한다. 중간 점수는 현재 상태를
   유지하고 연속 횟수는 초기화한다. 점수는 확률이 아닌 원시 로짓이다.
 - 같은 화자의 중복·역순·겹치는 이벤트는 점등 횟수로 세지 않는다.
   프레임 구간 사이 공백이 `max_gap_seconds`(0.12초)를 넘으면 연속 상태를 초기화한다.

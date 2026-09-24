@@ -47,11 +47,11 @@ class StabilizerTests(unittest.TestCase):
 
     def test_middle_band_holds_state_but_resets_count(self):
         self.feed(range(2))
-        self.feed([2], score=.4)
+        self.feed([2], score=.2)
         self.feed([3])
         self.assertEqual(self.active(.16), [])
         self.feed([4, 5])
-        self.feed([6], score=.4)
+        self.feed([6], score=.2)
         self.assertEqual(len(self.active(.28)), 1)
 
     def test_missing_frames_break_consecutive_on_and_hold(self):
@@ -108,7 +108,9 @@ class StabilizerTests(unittest.TestCase):
         self.assertTrue(all(x['color'] for x in active))
 
     def test_bad_settings_fail_early(self):
-        settings = self.pipeline.settings['display']
+        # 설정 파일에서는 임계값을 asd 절에서 읽지만, 안정화기 단위 테스트는
+        # 표시 전용 객체에 완성된 값을 직접 넘긴다.
+        settings = dict(self.pipeline._display.settings)
         for override in ({'on_frames': 0}, {'off_frames': 1.5}, {'on_frames': True},
                          {'off_threshold': 4}, {'stale_seconds': float('nan')},
                          {'max_gap_seconds': -1}, {'stale_seconds': .01}):

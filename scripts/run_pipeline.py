@@ -4,6 +4,7 @@ import argparse
 import json
 import math
 import queue
+import subprocess
 import sys
 import threading
 import time
@@ -17,18 +18,131 @@ import yaml
 from asd.pipeline_adapter import ASDAdapter
 from pipeline import Pipeline
 from pipeline.live import ASDWorker, AudioFanout
+from pipeline.recorder import PipelineRecorder
 from stt import ClovaSTT
+
+
+def extract_audio(source):
+    """영상에서 ASD/CLOVA 공통 규격인 16kHz mono int16 PCM을 얻는다."""
+    proc = subprocess.run(
+        ['ffmpeg', '-i', str(source), '-f', 's16le', '-acodec', 'pcm_s16le',
+         '-ac', '1', '-ar', '16000', '-'],
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+    )
+    if proc.returncode != 0 or not proc.stdout:
+        detail = proc.stderr.decode(errors='ignore')
+        if 'does not contain any stream' in detail or 'Output file is empty' in detail or not proc.stdout:
+            raise RuntimeError(f'오디오 트랙이 없는 영상입니다: {source}')
+        raise RuntimeError(f'ffmpeg 오디오 추출 실패: {detail[-500:]}')
+    return proc.stdout
+
+
+def run_file(source, args, config):
+    """파일 모드: 미디어 시간축과 모든 프레임을 보존해 재현 가능한 결과를 만든다."""
+    settings, asd_settings = config['live'], config['asd']
+    cap = cv2.VideoCapture(str(source))
+    if not cap.isOpened():
+        raise RuntimeError(f'비디오를 열 수 없습니다: {source}')
+    fps = cap.get(cv2.CAP_PROP_FPS) or 25.0
+    total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
+    duration = args.duration
+    audio = extract_audio(source)
+    adapter = ASDAdapter(asd_settings, 0.0)
+    client = None
+    recorder = PipelineRecorder(args.outdir, args.tag, write_captions=not args.no_stt)
+    pipeline = Pipeline()
+    audio_cursor = 0
+    frame_idx = 0
+    scores = {}
+    caption_buffer = []
+    try:
+        if not args.no_stt:
+            client = ClovaSTT(time_offset=0.0)
+            client.start()
+        print(f'[파일] {source} / {fps:.3f}fps / {total}프레임 / 모든 프레임 순서 처리', flush=True)
+        while True:
+            ok, frame = cap.read()
+            if not ok:
+                break
+            media_time = frame_idx / fps
+            if duration is not None and media_time >= duration:
+                break
+            target = int(media_time * 16000) * 2
+            pending = []
+            while audio_cursor < target and audio_cursor < len(audio):
+                end = min(audio_cursor + int(settings['audio_chunk_ms'] * 32), len(audio))
+                chunk = audio[audio_cursor:end]
+                chunk_time = audio_cursor / 32000
+                pending.extend(adapter.audio(chunk, chunk_time))
+                if client:
+                    client.feed(chunk)
+                    captions = client.poll()
+                    recorder.write_captions(captions)
+                    caption_buffer.extend(captions)
+                audio_cursor = end
+            started = time.perf_counter()
+            pending.extend(adapter.video(frame, media_time))
+            processing_fps = 1 / max(time.perf_counter() - started, 1e-9)
+            for event in pending:
+                scores[event['track_id']] = event['score']
+            ready = [caption for caption in caption_buffer if caption['t_end'] <= media_time]
+            caption_buffer = [caption for caption in caption_buffer if caption['t_end'] > media_time]
+            state = pipeline.step(media_time, speakers=pending, captions=ready)
+            recorder.write_frame(media_time, frame_idx, adapter.last_faces, state, scores, processing_fps)
+            if state['active'] or state['captions']:
+                print('[매칭]', json.dumps(state, ensure_ascii=False), flush=True)
+            frame_idx += 1
+        # 남은 오디오를 흘려 마지막 ASD 판정을 만든다.
+        while audio_cursor < len(audio):
+            end = min(audio_cursor + int(settings['audio_chunk_ms'] * 32), len(audio))
+            pending = adapter.audio(audio[audio_cursor:end], audio_cursor / 32000)
+            if client:
+                client.feed(audio[audio_cursor:end])
+                captions = client.poll()
+                recorder.write_captions(captions)
+                caption_buffer.extend(captions)
+            audio_cursor = end
+            if pending:
+                for event in pending:
+                    scores[event['track_id']] = event['score']
+                now = audio_cursor / 32000
+                ready = [caption for caption in caption_buffer if caption['t_end'] <= now]
+                caption_buffer = [caption for caption in caption_buffer if caption['t_end'] > now]
+                pipeline.step(now, speakers=pending, captions=ready)
+        pending = adapter.finish()
+        if pending:
+            for event in pending:
+                scores[event['track_id']] = event['score']
+            now = max(frame_idx / fps, audio_cursor / 32000)
+            ready = [caption for caption in caption_buffer if caption['t_end'] <= now]
+            pipeline.step(now, speakers=pending, captions=ready)
+        if client:
+            final_captions = client.finish()
+            recorder.write_captions(final_captions)
+            caption_buffer.extend(final_captions)
+        if caption_buffer:
+            pipeline.step(max(frame_idx / fps, audio_cursor / 32000), captions=caption_buffer)
+        print(f'[완료] {frame_idx}프레임 처리 / 결과: {args.outdir}/{args.tag}.*', flush=True)
+        return 0
+    finally:
+        if client:
+            client.abort()
+        recorder.close()
+        cap.release()
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--duration', type=float, default=30)
+    parser.add_argument('--source', default='webcam', help='webcam 또는 영상 파일 경로. 파일은 미디어 시간축으로 처리')
+    parser.add_argument('--duration', type=float, help='웹캠은 실행 시간(기본 30초), 파일은 앞 N초만 처리(생략 시 전체)')
     parser.add_argument('--camera', type=int, default=0)
     parser.add_argument('--microphone', type=int)
     parser.add_argument('--no-stt', action='store_true', help='CLOVA 호출 없이 ASD 입력만 점검')
+    parser.add_argument('--tag', default='session', help='결과 파일 이름 접두어')
+    parser.add_argument('--outdir', default=str(ROOT / 'scripts' / 'results'), help='결과 저장 폴더')
     parser.add_argument('--check', action='store_true', help='모델과 설정만 확인. 장치/API 호출 없음')
     args = parser.parse_args()
-    if not math.isfinite(args.duration) or args.duration <= 0:
+    if args.duration is not None and (not math.isfinite(args.duration) or args.duration <= 0):
         parser.error('duration은 양수여야 합니다.')
     with open(ROOT / 'config.yaml', encoding='utf-8') as f:
         config = yaml.safe_load(f)
@@ -44,6 +158,10 @@ def main():
         parser.error('audio_chunk_ms는 1000 이하여야 합니다.')
     if asd_settings['eval_window'] < asd_settings['eval_interval']:
         parser.error('asd.eval_window는 asd.eval_interval 이상이어야 합니다.')
+    if args.source != 'webcam':
+        return run_file(Path(args.source), args, config)
+    if args.duration is None:
+        args.duration = 30
     client = cap = mic = pa = worker = reader = None
     stop = threading.Event()
     mic_error = []
