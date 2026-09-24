@@ -19,6 +19,7 @@ class ASDAdapter:
         self.origin = origin
         self.audio_end = self.video_end = self.emitted_end = 0.0
         self.boxes = {}
+        self.last_faces = []
         self.speech = deque()
         asd_patches.apply()
         model_dir = str(Path(settings['model_dir']).expanduser())
@@ -38,9 +39,15 @@ class ASDAdapter:
         height, width = rgb.shape[:2]
         faces = self.detector.append_video(VideoFrame(width=width, height=height,
             type=VideoBufferType.RGB24, data=rgb.tobytes()), self.origin + timestamp)
+        self.last_faces = []
         for face in faces or []:
             r = face.face_rectangle
-            self.boxes[int(face.id)] = ((r.x, r.y, r.width, r.height), timestamp)
+            pose = getattr(face, 'head_pose', None)
+            pose_values = tuple(getattr(pose, name, None) for name in ('yaw', 'pitch', 'roll'))
+            bbox = (r.x, r.y, r.width, r.height)
+            self.boxes[int(face.id)] = (bbox, timestamp)
+            self.last_faces.append({'track_id': int(face.id), 'bbox': tuple(float(v) for v in bbox),
+                                    'head_pose': pose_values})
         self.video_end = timestamp
         return self._evaluate()
 

@@ -53,8 +53,6 @@ pipeline:
   max_captions: 3
   # 원시 로짓 기준. 연속 프레임 수는 snapshot 호출 횟수가 아니다.
   display:
-    on_threshold: 0.5
-    off_threshold: 0.3
     on_frames: 3
     off_frames: 5
     max_gap_seconds: 0.12

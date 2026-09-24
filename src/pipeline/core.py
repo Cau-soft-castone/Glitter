@@ -39,7 +39,10 @@ class Pipeline:
             raise ValueError('min_coverage는 0~1 범위여야 합니다.')
         if not self.settings['colors']:
             raise ValueError('화자 색상이 필요합니다.')
-        self._display = SpeakerStabilizer(self.settings['display'])
+        display_settings = dict(self.settings['display'])
+        display_settings['on_threshold'] = config['asd']['on_thr']
+        display_settings['off_threshold'] = config['asd']['off_thr']
+        self._display = SpeakerStabilizer(display_settings)
         self._history = deque()
         self._colors = {}
         self._captions = deque(maxlen=int(self.settings['max_captions']))
