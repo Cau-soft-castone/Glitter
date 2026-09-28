@@ -91,3 +91,18 @@ python run_asd.py --source webcam --duration 180 --tag session1
 ## 설치된 주요 버전
 deeptalk-asd 0.3.1 · numpy 1.26.4 · onnxruntime 1.29.0 · inspireface 1.2.3.post5 ·
 sherpa-onnx 1.13.7 · opencv-python 4.11.0.86 · pyaudio 0.2.14 · Python 3.12.14
+
+## UI 인물 분할 모델
+
+`run_pipeline.py --show`를 처음 실행하면 UI 초기화 단계에서 OpenCV Zoo의
+PP-HumanSeg 모델을 `~/.cache/glitter/`에 다운로드한다. 프레임 루프 중에는
+다운로드하거나 모델을 다시 로드하지 않는다.
+
+- 파일: `human_segmentation_pphumanseg_2023mar.onnx`
+- 공식 raw URL: <https://media.githubusercontent.com/media/opencv/opencv_zoo/main/models/human_segmentation_pphumanseg/human_segmentation_pphumanseg_2023mar.onnx>
+- SHA256: `552d8a984054e59b5d773d24b9b12022b22046ceb2bbc4c9aaeaceb36a9ddf24`
+- 라이선스: OpenCV Zoo 해당 모델 디렉터리 Apache-2.0
+- 공식 README: <https://github.com/opencv/opencv_zoo/tree/main/models/human_segmentation_pphumanseg>
+
+다운로드는 임시 파일에 기록하고 SHA256 검증을 통과한 경우에만 atomic replace한다.
+검증 실패 시 `.part` 파일을 정리하고 기존 캐시는 보존한다.
