@@ -5,3 +5,4 @@ requests
 grpcio==1.76.0
 protobuf>=6.31.1
 PyYAML==6.0.3
+Pillow==12.3.0

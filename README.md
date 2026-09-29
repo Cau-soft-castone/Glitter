@@ -218,8 +218,8 @@ API 규격: https://api.ncloud-docs.com/docs/ai-application-service-clovaspeech-
 
 ## 파이프라인 뼈대 (1단계)
 
-가짜 화자·자막 이벤트를 연결하는 테스트용 뼈대다. 실제 입력 실행은 아래 2단계를
-참고한다. UI는 후속 작업이며, 현재 `active` 표시 안정화는 아래 3단계에 설명한다.
+가짜 화자·자막 이벤트를 연결하는 테스트용 뼈대다. 실제 입력 실행은 아래 통합 명령을
+참고한다. `DisplayState`의 화자 테두리와 자막은 `--show` 옵션으로 표시한다.
 
 ```bash
 ./.venv/bin/python scripts/run_pipeline_demo.py
@@ -242,9 +242,17 @@ API 호출 없이 터미널에서 시간 매칭·동시 발화 무색 처리·�
 # 영상 파일을 처음부터 끝까지 재현 가능하게 처리하고 결과를 저장
 ./.venv/bin/python scripts/run_pipeline.py --source data/eval/sample.mp4 --tag sample --no-stt
 # --duration N 을 붙이면 파일의 앞 N초만 처리한다. --no-stt를 빼면 CLOVA 사용 요금이 발생한다.
+
+# 영상 파일을 처리하면서 UI 창 표시
+./.venv/bin/python scripts/run_pipeline.py --source data/eval/sample.mp4 --show --no-stt
+
+# 웹캠·마이크와 UI 창 표시
+./.venv/bin/python scripts/run_pipeline.py --duration 30 --show --no-stt
 ```
 
-**별도 영상 창은 열리지 않는다.** 카메라와 마이크는 실제로 사용한다.
+`--show`를 지정하면 `Glitter · Speaker UI` 창에 화자 테두리와 자막을 표시한다.
+Q 또는 Esc로 정상 종료하며, 옵션을 생략하면 창·UI 모델·네트워크를 사용하지 않는다.
+카메라와 마이크는 실제로 사용한다.
 VS Code 또는 터미널의 카메라·마이크 권한을 허용해야 한다.
 `--camera 0`, `--microphone 번호`로 장치를 선택한다. Ctrl+C로 종료한다.
 
@@ -260,7 +268,7 @@ ASD 프레임 점수는 기존 `evaluate_frames` 패치를 사용하는 원시 �
 같은 추적 ID는 세션 내 같은 색을 쓰지만 ID가 바뀐 동일 인물의 재식별은 아직 구현하지 않았다.
 색상표를 모두 사용한 후 새 ID는 무색 처리한다.
 
-테두리/자막 UI와 인물 재식별은 후속 단계다. `active`는 아래 3단계의 안정화 결과다.
+테두리/자막 UI는 `active` 전체와 `captions`를 그대로 렌더링한다. 인물 재식별은 아직 구현하지 않았다.
 늦은 ASD 응답이 도착하면 현재 표시 중인 자막 색이 바뀔 수 있다.
 영상이 너무 늦거나 얼굴이 작으면 해당 구간은 무색일 수 있다.
 
@@ -269,11 +277,23 @@ ASD 프레임 점수는 기존 `evaluate_frames` 패치를 사용하는 원시 �
 자막 수신과 한 구간의 색 배정은 확인했다. 일부 구간은 무색이다.
 두 사람 이상의 자막 배정 정확도, 처리 지연과 실시간 fps는 추가 검증이 필요하다.
 
+저장된 14열 예측 CSV는 원본 영상과 함께 별도 UI 미리보기로 재생할 수 있다.
+`--captions`에는 필요할 때만 CaptionEvent JSONL을 지정한다.
+
+```bash
+./.venv/bin/python scripts/play_neon_preview.py \
+  --source data/eval/sample.mp4 \
+  --csv scripts/results/sample.csv \
+  --captions scripts/results/sample_captions.jsonl
+```
+
+Q 또는 Esc로 종료한다.
+
 
 ## 화자 표시 안정화 (3단계 중 파이프라인 담당 범위)
 
 기존 통합 실행 명령으로 `[매칭]`의 `active`에 화자 ID·얼굴 위치·색을 전달한다.
-UI 담당 모듈은 이 목록을 그대로 그리면 된다. 별도 영상 창은 아직 열리지 않는다.
+`--show`를 지정하면 UI 담당 모듈이 이 목록과 `captions`를 창에 그린다.
 ASD 판정과 외부 데이터 형식은 바꾸지 않는다.
 
 - `asd.on_thr` 이상 **3개 연속 프레임**이면 점등한다.

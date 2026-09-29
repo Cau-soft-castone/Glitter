@@ -59,6 +59,34 @@ pipeline:
     stale_seconds: 0.8
   colors: ['#3BE8B0', '#FFB347', '#67B7FF', '#EF85FF', '#FFF176', '#FF7F91']
 
+# 화면 합성·인물 분할 UI. 모델은 첫 --show 실행 때 사용자 캐시에 저장한다.
+ui:
+  status_caption: true
+  max_people: 6
+  mask_fps: 15
+  model_cache: ~/.cache/glitter
+  model_url: https://media.githubusercontent.com/media/opencv/opencv_zoo/main/models/human_segmentation_pphumanseg/human_segmentation_pphumanseg_2023mar.onnx
+  model_sha256: 552d8a984054e59b5d773d24b9b12022b22046ceb2bbc4c9aaeaceb36a9ddf24
+  model_timeout: 60
+  neon:
+    outline_padding: 8
+    outline_width: 3
+    glow_sigma: 8.0
+    glow_alpha: 0.78
+    line_alpha: 1.0
+  caption:
+    font_size: 24
+    max_width_ratio: 0.76
+    padding_x: 25
+    padding_y: 11
+    gap: 8
+    bottom_margin: 42
+    radius: 15
+    border_width: 3
+    glow_radius: 9
+    background_alpha: 205
+    neutral_color: '#CDD4DE'
+
 # 라벨링 규칙·평가 집계 (docs/labeling_rules.md, docs/eval_scripts.md, 2026-09-21 확정)
 eval:
   utterance_gap_s: 0.5        # 같은 화자가 이만큼 쉬면 발화 구간 분리. VAD 종료 판정(무음 500ms)과 동일

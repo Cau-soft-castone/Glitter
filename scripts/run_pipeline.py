@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""카메라 + 공유 마이크 → ASD/CLOVA → 화자 표시 안정화·자막 매칭 로그. UI 없음."""
+"""카메라 + 공유 마이크 → ASD/CLOVA → 화자 표시 안정화·자막 매칭과 선택적 UI."""
 import argparse
 import json
 import math
@@ -40,6 +40,11 @@ def extract_audio(source):
 def run_file(source, args, config):
     """파일 모드: 미디어 시간축과 모든 프레임을 보존해 재현 가능한 결과를 만든다."""
     settings, asd_settings = config['live'], config['asd']
+    ui_renderer = None
+    show = bool(getattr(args, 'show', False))
+    if show:
+        import ui
+        ui_renderer = ui.initialize(config)
     cap = cv2.VideoCapture(str(source))
     if not cap.isOpened():
         raise RuntimeError(f'비디오를 열 수 없습니다: {source}')
@@ -55,6 +60,7 @@ def run_file(source, args, config):
     frame_idx = 0
     scores = {}
     caption_buffer = []
+    show_requested_exit = False
     try:
         if not args.no_stt:
             client = ClovaSTT(time_offset=0.0)
@@ -88,12 +94,20 @@ def run_file(source, args, config):
             ready = [caption for caption in caption_buffer if caption['t_end'] <= media_time]
             caption_buffer = [caption for caption in caption_buffer if caption['t_end'] > media_time]
             state = pipeline.step(media_time, speakers=pending, captions=ready)
+            if ui_renderer is not None:
+                faces_snapshot = list(adapter.last_faces)
+                ui_renderer.render(frame, state, faces_snapshot)
+                cv2.imshow('Glitter · Speaker UI', frame)
+                key = cv2.waitKey(1) & 0xFF
+                if key in (27, ord('q')):
+                    show_requested_exit = True
+                    break
             recorder.write_frame(media_time, frame_idx, adapter.last_faces, state, scores, processing_fps)
             if state['active'] or state['captions']:
                 print('[매칭]', json.dumps(state, ensure_ascii=False), flush=True)
             frame_idx += 1
         # 남은 오디오를 흘려 마지막 ASD 판정을 만든다.
-        while audio_cursor < len(audio):
+        while not show_requested_exit and audio_cursor < len(audio):
             end = min(audio_cursor + int(settings['audio_chunk_ms'] * 32), len(audio))
             pending = adapter.audio(audio[audio_cursor:end], audio_cursor / 32000)
             if client:
@@ -109,18 +123,18 @@ def run_file(source, args, config):
                 ready = [caption for caption in caption_buffer if caption['t_end'] <= now]
                 caption_buffer = [caption for caption in caption_buffer if caption['t_end'] > now]
                 pipeline.step(now, speakers=pending, captions=ready)
-        pending = adapter.finish()
+        pending = [] if show_requested_exit else adapter.finish()
         if pending:
             for event in pending:
                 scores[event['track_id']] = event['score']
             now = max(frame_idx / fps, audio_cursor / 32000)
             ready = [caption for caption in caption_buffer if caption['t_end'] <= now]
             pipeline.step(now, speakers=pending, captions=ready)
-        if client:
+        if client and not show_requested_exit:
             final_captions = client.finish()
             recorder.write_captions(final_captions)
             caption_buffer.extend(final_captions)
-        if caption_buffer:
+        if caption_buffer and not show_requested_exit:
             pipeline.step(max(frame_idx / fps, audio_cursor / 32000), captions=caption_buffer)
         print(f'[완료] {frame_idx}프레임 처리 / 결과: {args.outdir}/{args.tag}.*', flush=True)
         return 0
@@ -129,6 +143,8 @@ def run_file(source, args, config):
             client.abort()
         recorder.close()
         cap.release()
+        if ui_renderer is not None:
+            cv2.destroyAllWindows()
 
 
 def main():
@@ -141,6 +157,7 @@ def main():
     parser.add_argument('--tag', default='session', help='결과 파일 이름 접두어')
     parser.add_argument('--outdir', default=str(ROOT / 'scripts' / 'results'), help='결과 저장 폴더')
     parser.add_argument('--check', action='store_true', help='모델과 설정만 확인. 장치/API 호출 없음')
+    parser.add_argument('--show', action='store_true', help='화자 테두리와 자막을 별도 창에 표시')
     args = parser.parse_args()
     if args.duration is not None and (not math.isfinite(args.duration) or args.duration <= 0):
         parser.error('duration은 양수여야 합니다.')
@@ -163,6 +180,7 @@ def main():
     if args.duration is None:
         args.duration = 30
     client = cap = mic = pa = worker = reader = None
+    ui_renderer = None
     stop = threading.Event()
     mic_error = []
     exit_code = 0
@@ -170,6 +188,9 @@ def main():
         pipeline = Pipeline()
         print('ASD 모델 준비 중…', flush=True)
         adapter = ASDAdapter(asd_settings, time.perf_counter())
+        if args.show:
+            import ui
+            ui_renderer = ui.initialize(config)
         if not args.no_stt:
             client = ClovaSTT(time_offset=0.0)
         if args.check:
@@ -210,13 +231,14 @@ def main():
 
         reader = threading.Thread(target=read_audio, name='shared-microphone', daemon=True)
         reader.start()
-        print(f'통합 입력 시작: {args.duration:g}초. 두 사람이 번갈아 말해 보세요. 별도 창 없음 / 종료 Ctrl+C', flush=True)
+        exit_help = 'Q/Esc 또는 Ctrl+C' if ui_renderer is not None else 'Ctrl+C'
+        print(f'통합 입력 시작: {args.duration:g}초. 두 사람이 번갈아 말해 보세요. 종료 {exit_help}', flush=True)
         last_state = None
         last_report = -float('inf')
         dropped_video = 0
         reported_error = False
         seen_tracks = set()
-        def collect(final_captions=()):
+        def collect(final_captions=(), frame=None):
             nonlocal client, last_state, reported_error
             speakers = []
             captions = list(final_captions)
@@ -239,13 +261,19 @@ def main():
                     fanout.disable_stt(exc)
             # 모듈 연결 지점: 외부 응답 대신 공통 이벤트만 파이프라인에 전달한다.
             state = pipeline.step(time.perf_counter()-origin, speakers=speakers, captions=captions)
+            if ui_renderer is not None and frame is not None:
+                faces_snapshot = list(adapter.last_faces)
+                ui_renderer.render(frame, state, faces_snapshot)
+                cv2.imshow('Glitter · Speaker UI', frame)
+                key = cv2.waitKey(1) & 0xFF
+                if key in (27, ord('q')):
+                    stop.set()
             for event in speakers:
                 if event['track_id'] not in seen_tracks:
                     seen_tracks.add(event['track_id'])
                     print(f"[화자 감지] track_id={event['track_id']} / color={pipeline.color_for(event['track_id'])} / 발화 점수 임계값은 별도 적용", flush=True)
             for caption in captions:
                 print('[자막 수신]', json.dumps(caption, ensure_ascii=False), flush=True)
-            # UI 연결 지점: state를 화면 담당 모듈에 전달하면 된다. 현재는 로그로 확인한다.
             if state != last_state:
                 print('[매칭]', json.dumps(state, ensure_ascii=False), flush=True)
                 last_state = state
@@ -260,9 +288,11 @@ def main():
                     raise RuntimeError('카메라 입력이 중단됐습니다.')
                 # 영상은 최신 프레임 슬롯에 넣고, 오디오 큐를 절대 점유하지 않는다.
                 # ASD가 잠시 밀리면 이전 영상 프레임이 최신 프레임으로 대체된다.
-                if worker.submit_video(timestamp, frame):
+                # UI는 프레임을 제자리에서 합성하므로 비동기 ASD 입력은 원본 복사본으로 격리한다.
+                asd_frame = frame.copy() if ui_renderer is not None else frame
+                if worker.submit_video(timestamp, asd_frame):
                     dropped_video += 1
-                collect()
+                collect(frame=frame)
                 if timestamp-last_report >= settings['report_interval']:
                     print(f'[진행] {timestamp:.1f}초 / 처리 영상 {worker.processed["video"]} / 건너뛴 영상 {dropped_video} / 음성 {fanout.samples/16000:.1f}초', flush=True)
                     last_report = timestamp
@@ -293,7 +323,7 @@ def main():
                 collect()
         if mic_error:
             raise RuntimeError(f'마이크 입력 실패: {mic_error[0]}')
-        print('통합 실행 종료. active는 안정화된 화자 정보이며, 화면 렌더링·인물 재식별은 후속 단계입니다.', flush=True)
+        print('통합 실행 종료. active는 안정화된 화자 정보이며, 인물 재식별은 후속 단계입니다.', flush=True)
     except Exception as exc:
         print(f'파이프라인 오류: {exc}', file=sys.stderr)
         exit_code = 1
@@ -310,6 +340,8 @@ def main():
             pa.terminate()
         if cap:
             cap.release()
+        if ui_renderer is not None:
+            cv2.destroyAllWindows()
     return exit_code
 
 
