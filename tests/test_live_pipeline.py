@@ -22,6 +22,31 @@ class FakeSTT:
 
 
 class LiveTests(unittest.TestCase):
+    def test_worker_catches_up_audio_before_next_video(self):
+        seen = []
+        inbox = queue.Queue(160)
+        class Adapter:
+            def audio(self, pcm, timestamp):
+                seen.append(timestamp)
+                return []
+            def video(self, frame, timestamp):
+                # 느린 영상 분석 사이 도착한 음성을 모두 소비한 뒤여야 한다.
+                self_count = len(seen)
+                if self_count != 100:
+                    raise RuntimeError(f'음성 지연: {self_count}/100')
+                worker.stop_requested.set()
+                return []
+        for i in range(100):
+            inbox.put(('audio', i * 0.03, bytes(960)))
+        worker = ASDWorker(Adapter(), inbox, queue.Queue())
+        worker.submit_video(3.0, None)
+        worker.start()
+        worker.join(2)
+        self.assertFalse(worker.is_alive())
+        self.assertIsNone(worker.error)
+        self.assertEqual(seen, [i * 0.03 for i in range(100)])
+        self.assertTrue(inbox.empty())
+
     def test_shared_bytes_and_sample_clock(self):
         inbox, stt = queue.Queue(4), FakeSTT()
         fanout = AudioFanout(inbox, stt)
@@ -122,6 +147,7 @@ class LiveTests(unittest.TestCase):
         self.assertFalse(worker.is_alive())
         self.assertIsNone(worker.error)
         self.assertEqual(seen, [('audio', 1.0), ('finish',)])
+        self.assertTrue(inbox.empty())
 
 class CommandTests(unittest.TestCase):
     def test_full_command_with_fake_devices_and_stt(self):
@@ -179,6 +205,19 @@ class CommandTests(unittest.TestCase):
         self.assertIn('#3BE8B0', output.getvalue())
         self.assertIn('track_id=42', output.getvalue())
         self.assertIn('"active": [{"track_id": 42', output.getvalue())
+
+        # 읽기 오류 뒤 stop/close 오류가 발생해도 최초 원인이 보존되어야 한다.
+        errors = io.StringIO()
+        with patch.object(command, 'ASDAdapter', Adapter), patch.object(command, 'ClovaSTT', Client), \
+             patch.object(command.cv2, 'VideoCapture', return_value=Camera()), \
+             patch.dict(sys.modules, {'pyaudio': types.SimpleNamespace(PyAudio=PA, paInt16=8)}), \
+             patch.object(sys, 'argv', ['run_pipeline.py', '--duration', '0.24']), \
+             patch.object(Mic, 'read', side_effect=OSError('Input overflowed')), \
+             patch.object(Mic, 'stop_stream', side_effect=OSError('Stream not open')), \
+             patch.object(Mic, 'close', side_effect=OSError('Stream not open')), \
+             contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(errors):
+            self.assertEqual(command.main(), 1)
+        self.assertIn('마이크 입력 실패: Input overflowed', errors.getvalue())
 
 
 if __name__ == '__main__':

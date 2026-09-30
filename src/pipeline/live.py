@@ -67,6 +67,12 @@ class ASDWorker(threading.Thread):
                     self.emit(self.adapter.finish())
                     return
                 if self._audio_since_video >= 1:
+                    # 영상 분석 중 쌓인 음성을 먼저 따라잡는다. 30ms 청크마다
+                    # 비싼 영상 분석을 끼우면 오디오 시계가 계속 뒤처진다.
+                    # 현재 큐의 스냅샷만 처리해 영상도 계속 실행되게 한다.
+                    for _, timestamp, payload in self._take_pending_audio():
+                        self.emit(self.adapter.audio(payload, timestamp))
+                        self.processed['audio'] += 1
                     item = self._take_video()
                     if item is _NO_ITEM:
                         item = self._get_audio_or_legacy_item()
@@ -117,6 +123,17 @@ class ASDWorker(threading.Thread):
         """현재 작업 뒤 지연된 영상 입력을 버리고 빠르게 종료한다."""
         self.finish_requested.set()
 
+    def _take_pending_audio(self):
+        with self.inbox.mutex:
+            audio = [item for item in self.inbox.queue
+                     if item is not None and item[0] == 'audio']
+            remaining = [item for item in self.inbox.queue
+                         if item is None or item[0] != 'audio']
+            self.inbox.queue.clear()
+            self.inbox.queue.extend(remaining)
+            self.inbox.not_full.notify_all()
+        return audio
+
     def _discard_video_backlog(self):
         # Queue의 mutex 아래에서만 내부 deque를 만져 생산자와의 경쟁을 피한다.
         with self.inbox.mutex:
@@ -125,8 +142,6 @@ class ASDWorker(threading.Thread):
                 item = self.inbox.queue.popleft()
                 if item is not None and item[0] == 'audio':
                     kept.append(item)
-            for item in kept:
-                self.inbox.queue.append(item)
             self.inbox.not_full.notify_all()
         with self._video_lock:
             self._latest_video = None
