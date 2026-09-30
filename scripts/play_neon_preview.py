@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import argparse
+import os
+import shutil
+import subprocess
 import time
 from pathlib import Path
 import sys
@@ -25,6 +28,70 @@ from ui.preview import (
 
 WINDOW_TITLE = 'Glitter · Speaker Outline Preview'
 SEEK_SECONDS = 5
+# ffplay 프로세스가 오디오 장치를 여는 동안 영상이 먼저 나가지 않도록 한다.
+# 장치별 차이가 있으면 환경 변수 GLITTER_AUDIO_STARTUP_DELAY로 조정할 수 있다.
+AUDIO_STARTUP_DELAY = 0.20
+
+
+class AudioPlayer:
+    """미리보기 영상의 오디오를 ffplay로 재생한다.
+
+    OpenCV는 프레임 표시만 담당하므로 오디오를 별도 프로세스로 재생한다.
+    ffplay가 없는 환경에서도 영상 미리보기 자체는 계속 실행되도록 한다.
+    """
+
+    def __init__(self, source: Path) -> None:
+        self.source = source
+        self.command = shutil.which('ffplay')
+        self.process: subprocess.Popen[bytes] | None = None
+        self.warned = False
+        try:
+            self.startup_delay = max(
+                0.0, float(os.environ.get(
+                    'GLITTER_AUDIO_STARTUP_DELAY', AUDIO_STARTUP_DELAY
+                ))
+            )
+        except ValueError:
+            self.startup_delay = AUDIO_STARTUP_DELAY
+
+    @property
+    def available(self) -> bool:
+        return self.command is not None
+
+    def stop(self) -> None:
+        if self.process is None:
+            return
+        if self.process.poll() is None:
+            self.process.terminate()
+            try:
+                self.process.wait(timeout=0.5)
+            except subprocess.TimeoutExpired:
+                self.process.kill()
+                self.process.wait()
+        self.process = None
+
+    def play(self, offset_seconds: float) -> None:
+        if not self.available:
+            if not self.warned:
+                print('ffplay를 찾을 수 없어 오디오 없이 영상을 재생합니다.', file=sys.stderr)
+                self.warned = True
+            return
+        self.stop()
+        self.process = subprocess.Popen(
+            [
+                self.command,
+                '-hide_banner',
+                '-loglevel', 'quiet',
+                '-nodisp',
+                '-vn',
+                '-autoexit',
+                '-ss', f'{max(0.0, offset_seconds):.3f}',
+                str(self.source),
+            ],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
 
 
 def clamp_frame(frame_index: int, total_frames: int) -> int:
@@ -90,6 +157,7 @@ def main() -> int:
         )
     # 모델 다운로드·로드는 재생 루프 전에 한 번만 수행한다.
     renderer = initialize(config)
+    audio = AudioPlayer(args.source)
 
     cv2.namedWindow(WINDOW_TITLE, cv2.WINDOW_NORMAL)
     cv2.resizeWindow(WINDOW_TITLE, frame_width, frame_height)
@@ -98,6 +166,9 @@ def main() -> int:
     shown_index = -1
     play_anchor_time = time.perf_counter()
     play_anchor_frame = frame_index
+    if playing:
+        audio.play(frame_index / fps)
+        play_anchor_time += audio.startup_delay
     try:
         while True:
             now = time.perf_counter()
@@ -106,6 +177,7 @@ def main() -> int:
                 frame_index = playback_frame(play_anchor_frame, elapsed, fps, total_frames)
                 if play_anchor_frame + int(max(0.0, elapsed) * fps) >= total_frames:
                     playing = False
+                    audio.stop()
             if shown_index != frame_index:
                 capture_position = int(round(capture.get(cv2.CAP_PROP_POS_FRAMES)))
                 if capture_position != frame_index:
@@ -113,6 +185,7 @@ def main() -> int:
                 ok, frame = capture.read()
                 if not ok:
                     playing = False
+                    audio.stop()
                     continue
                 faces = faces_by_frame.get(frame_index, [])
                 state = state_at(
@@ -134,22 +207,29 @@ def main() -> int:
             if key == ord(' '):
                 playing = not playing
                 if playing:
-                    play_anchor_time = time.perf_counter()
+                    play_anchor_time = time.perf_counter() + audio.startup_delay
                     play_anchor_frame = frame_index
+                    audio.play(frame_index / fps)
+                else:
+                    audio.stop()
                 continue
             if key in (81, ord('a')):
                 frame_index = clamp_frame(frame_index - int(fps * SEEK_SECONDS), total_frames)
                 playing = False
+                audio.stop()
                 continue
             if key in (83, ord('d')):
                 frame_index = clamp_frame(frame_index + int(fps * SEEK_SECONDS), total_frames)
                 playing = False
+                audio.stop()
                 continue
             if key == ord('r'):
                 frame_index = 0
                 playing = False
+                audio.stop()
                 continue
     finally:
+        audio.stop()
         capture.release()
         cv2.destroyAllWindows()
     return 0
