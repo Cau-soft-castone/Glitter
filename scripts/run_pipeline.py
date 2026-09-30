@@ -227,6 +227,7 @@ def main():
                     fanout.feed(pcm)
             except Exception as exc:
                 mic_error.append(str(exc))
+                print(f'[마이크 입력 실패] {type(exc).__name__}: {exc}', file=sys.stderr, flush=True)
                 stop.set()
 
         reader = threading.Thread(target=read_audio, name='shared-microphone', daemon=True)
@@ -303,7 +304,13 @@ def main():
             reader.join(timeout=settings['shutdown_seconds'])
             if reader.is_alive():
                 raise RuntimeError('마이크 작업자가 종료되지 않았습니다.')
-            mic.stop_stream()
+            try:
+                mic.stop_stream()
+            except (OSError, ValueError) as exc:
+                # 입력 실패로 이미 닫힌 스트림의 정리 오류가 원인을 덮지 않게 한다.
+                print(f'[마이크 종료] {exc}', file=sys.stderr)
+                if not mic_error:
+                    mic_error.append(f'스트림 종료 실패: {exc}')
             deadline = time.monotonic()+settings['shutdown_seconds']
             # 처리 중 결과 큐를 계속 비워 종료 시 마지막 이벤트를 잃지 않는다.
             while worker.is_alive() and time.monotonic() < deadline:
@@ -325,7 +332,12 @@ def main():
             raise RuntimeError(f'마이크 입력 실패: {mic_error[0]}')
         print('통합 실행 종료. active는 안정화된 화자 정보이며, 인물 재식별은 후속 단계입니다.', flush=True)
     except Exception as exc:
-        print(f'파이프라인 오류: {exc}', file=sys.stderr)
+        if mic_error:
+            print(f'파이프라인 오류: 마이크 입력 실패: {mic_error[0]}', file=sys.stderr)
+            if str(exc) != f'마이크 입력 실패: {mic_error[0]}':
+                print(f'[후속 처리 오류] {exc}', file=sys.stderr)
+        else:
+            print(f'파이프라인 오류: {exc}', file=sys.stderr)
         exit_code = 1
     finally:
         stop.set()
@@ -335,7 +347,11 @@ def main():
         if client:
             client.abort()
         if mic:
-            mic.close()
+            try:
+                mic.close()
+            except (OSError, ValueError) as exc:
+                print(f'[마이크 정리] {exc}', file=sys.stderr)
+                exit_code = 1
         if pa:
             pa.terminate()
         if cap:
