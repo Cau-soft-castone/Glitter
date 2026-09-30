@@ -48,8 +48,13 @@ class PipelineTests(unittest.TestCase):
         self.assertIsNone(self.match([speaker(0, 0, 8), speaker(1, 7, 10)]))
         self.assertEqual(self.match([speaker(0, 0, 7), speaker(1, 7, 10)]), 0)
 
-    def test_duplicates_do_not_inflate_coverage(self):
-        self.assertIsNone(self.match([speaker(0, 0, 4)] * 10))
+    def test_single_candidate_uses_color_when_asd_is_intermittent(self):
+        self.assertEqual(self.match([speaker(0, 0, 4)] * 10), 0)
+
+    def test_duplicates_do_not_break_multi_speaker_tie(self):
+        self.assertIsNone(self.match(
+            [speaker(0, 0, 2)] * 10 + [speaker(1, 2, 4)] * 10
+        ))
 
     def test_low_confidence_and_tie_are_neutral(self):
         self.assertIsNone(self.match([speaker(0, 0, 10, 0.1)]))

@@ -48,7 +48,7 @@ class RendererTests(unittest.TestCase):
             item.stop()
         self.model_path.unlink(missing_ok=True)
 
-    def test_explicit_captions_take_priority_and_preserve_none_color(self):
+    def test_single_visible_speaker_colors_neutral_caption(self):
         with patch.object(self.module, 'draw_caption_panels') as draw:
             frame = np.zeros((120, 160, 3), dtype=np.uint8)
             self.renderer.render(
@@ -59,9 +59,22 @@ class RendererTests(unittest.TestCase):
                 },
             )
             captions = draw.call_args.args[1]
-            self.assertEqual(captions, [{'text': '원문 자막', 'color': None}])
+            self.assertEqual(captions, [{'text': '원문 자막', 'color': '#3BE8B0'}])
             self.assertEqual(draw.call_args.kwargs['font_data'], b'font-data')
             self.assertEqual(draw.call_args.kwargs['max_captions'], 2)
+
+    def test_multiple_visible_speakers_preserve_neutral_caption(self):
+        with patch.object(self.module, 'draw_caption_panels') as draw:
+            frame = np.zeros((120, 160, 3), dtype=np.uint8)
+            active = [
+                {'track_id': 1, 'bbox': (20, 20, 30, 40), 'color': '#3BE8B0'},
+                {'track_id': 2, 'bbox': (80, 20, 30, 40), 'color': '#FFB347'},
+            ]
+            self.renderer.render(
+                frame,
+                {'active': active, 'captions': [{'text': '동시 발화', 'color': None}]},
+            )
+            self.assertEqual(draw.call_args.args[1], [{'text': '동시 발화', 'color': None}])
 
     def test_empty_captions_use_status_fallback_and_off_disables_it(self):
         with patch.object(self.module, 'draw_caption_panels') as draw:
@@ -101,6 +114,29 @@ class RendererTests(unittest.TestCase):
             self.renderer.render(frame, {'active': [{'track_id': 1, 'bbox': (20, 20, 30, 40), 'color': '#3BE8B0'}]})
             self.renderer.render(frame, {'active': [], 'captions': []})
             self.assertEqual(draw.call_args.args[1], [])
+
+    def test_colored_caption_holds_matching_face_outline_until_caption_expires(self):
+        frame = np.zeros((120, 160, 3), dtype=np.uint8)
+        face = {'track_id': 1, 'bbox': (20, 20, 30, 40)}
+        active = {'track_id': 1, 'bbox': face['bbox'], 'color': '#3BE8B0'}
+        colors = []
+        with patch.object(
+            self.module,
+            'draw_mask_outline',
+            side_effect=lambda _frame, _mask, color, _style, **_kwargs: colors.append(color),
+        ), patch.object(self.module, 'draw_caption_panels'):
+            self.renderer.render(frame, {'active': [active], 'captions': []}, [face])
+            colors.clear()
+            self.renderer.render(
+                frame,
+                {'active': [], 'captions': [{'text': '원문 자막', 'color': '#3BE8B0'}]},
+                [face],
+            )
+            self.assertEqual(colors, ['#3BE8B0'])
+
+            colors.clear()
+            self.renderer.render(frame, {'active': [], 'captions': []}, [face])
+            self.assertEqual(colors, [])
 
     def test_status_caption_normalizes_pipeline_and_preview_color_aliases(self):
         colors = {

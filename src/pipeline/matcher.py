@@ -31,6 +31,10 @@ def match_speaker(caption: CaptionEvent, speakers: list[SpeakerEvent], *,
                 return None  # 실제로 동시에 발화한 구간이 있음
     totals = sorted(((sum(b-a for a, b in spans), track)
                      for track, spans in merged.items()), reverse=True)
+    # 단독 화자는 ASD가 간헐적으로 누락돼 전체 자막 구간의 커버리지가 낮아도
+    # 다른 화자와 충돌할 가능성이 없으므로 확인된 화자 색을 유지한다.
+    if len(totals) == 1:
+        return totals[0][1]
     if not totals or totals[0][0] / (end-start) < min_coverage:
         return None
     if len(totals) > 1 and abs(totals[0][0] - totals[1][0]) < 1e-9:
