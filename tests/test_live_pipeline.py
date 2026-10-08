@@ -1,5 +1,8 @@
 """장치/API 없이 공유 입력, 종료 배출, 시각 변환을 검증한다."""
 import queue
+import csv
+import json
+import tempfile
 import sys
 import unittest
 from pathlib import Path
@@ -179,6 +182,7 @@ class CommandTests(unittest.TestCase):
                 time.sleep(0.03)
                 return True, np.zeros((10,10,3), dtype=np.uint8)
         class Adapter:
+            last_faces = [{"track_id": 42, "bbox": (0, 0, 100, 100)}]
             def __init__(self, *args): pass
             def set_origin(self, origin): pass
             def video(self, frame, timestamp): return []
@@ -194,12 +198,22 @@ class CommandTests(unittest.TestCase):
             def finish(self): return [dict(t_start=0, t_end=0.06, text='마지막 발언')]
             def abort(self): pass
         output = io.StringIO()
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
         with patch.object(command, 'ASDAdapter', Adapter), patch.object(command, 'ClovaSTT', Client), \
              patch.object(command.cv2, 'VideoCapture', return_value=Camera()), \
              patch.dict(sys.modules, {'pyaudio': types.SimpleNamespace(PyAudio=PA, paInt16=8)}), \
-             patch.object(sys, 'argv', ['run_pipeline.py', '--duration', '0.24']), \
+             patch.object(sys, 'argv', ['run_pipeline.py', '--duration', '0.24', '--outdir', folder.name]), \
              contextlib.redirect_stdout(output):
             self.assertEqual(command.main(), 0)
+        with Path(folder.name, 'session.csv').open() as stream:
+            rows = list(csv.DictReader(stream))
+        self.assertTrue(rows)
+        self.assertEqual(rows[0]['frame_idx'], '0')
+        self.assertGreater(float(rows[0]['timestamp']), 1_000_000_000)
+        captions = [json.loads(line) for line in Path(folder.name, 'session_captions.jsonl').read_text().splitlines()]
+        self.assertEqual(captions[-1]['text'], '마지막 발언')
+        self.assertTrue(Path(folder.name, 'session_fps.txt').exists())
         self.assertGreater(len(chunks), 0)
         self.assertIn('마지막 발언', output.getvalue())
         self.assertIn('#3BE8B0', output.getvalue())
@@ -211,7 +225,7 @@ class CommandTests(unittest.TestCase):
         with patch.object(command, 'ASDAdapter', Adapter), patch.object(command, 'ClovaSTT', Client), \
              patch.object(command.cv2, 'VideoCapture', return_value=Camera()), \
              patch.dict(sys.modules, {'pyaudio': types.SimpleNamespace(PyAudio=PA, paInt16=8)}), \
-             patch.object(sys, 'argv', ['run_pipeline.py', '--duration', '0.24']), \
+             patch.object(sys, 'argv', ['run_pipeline.py', '--duration', '0.24', '--outdir', folder.name]), \
              patch.object(Mic, 'read', side_effect=OSError('Input overflowed')), \
              patch.object(Mic, 'stop_stream', side_effect=OSError('Stream not open')), \
              patch.object(Mic, 'close', side_effect=OSError('Stream not open')), \

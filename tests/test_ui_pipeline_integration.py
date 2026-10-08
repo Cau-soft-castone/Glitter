@@ -177,14 +177,15 @@ class ShowIntegrationTests(unittest.TestCase):
         ui_module = types.SimpleNamespace(initialize=Mock(return_value=renderer))
         pyaudio_module = types.SimpleNamespace(PyAudio=PyAudio, paInt16=8)
         output = io.StringIO()
-        with patch.object(command, 'ASDAdapter', Adapter), \
+        with tempfile.TemporaryDirectory() as folder, \
+             patch.object(command, 'ASDAdapter', Adapter), \
              patch.object(command, 'ASDWorker', Worker), \
              patch.object(command.cv2, 'VideoCapture', return_value=Camera()), \
              patch.dict(sys.modules, {'ui': ui_module, 'pyaudio': pyaudio_module}), \
              patch.object(command.cv2, 'imshow'), \
              patch.object(command.cv2, 'waitKey', return_value=ord('q')), \
              patch.object(command.cv2, 'destroyAllWindows') as destroy, \
-             patch.object(sys, 'argv', ['run_pipeline.py', '--duration', '1', '--show', '--no-stt']), \
+             patch.object(sys, 'argv', ['run_pipeline.py', '--duration', '1', '--show', '--no-stt', '--outdir', folder]), \
              contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
             result = command.main()
 
