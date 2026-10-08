@@ -46,22 +46,26 @@ def run_file(source, args, config):
         import ui
         ui_renderer = ui.initialize(config)
     cap = cv2.VideoCapture(str(source))
-    if not cap.isOpened():
-        raise RuntimeError(f'비디오를 열 수 없습니다: {source}')
-    fps = cap.get(cv2.CAP_PROP_FPS) or 25.0
-    total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
-    duration = args.duration
-    audio = extract_audio(source)
-    adapter = ASDAdapter(asd_settings, 0.0)
-    client = None
-    recorder = PipelineRecorder(args.outdir, args.tag, write_captions=not args.no_stt)
-    pipeline = Pipeline()
-    audio_cursor = 0
-    frame_idx = 0
-    scores = {}
-    caption_buffer = []
-    show_requested_exit = False
+    client = recorder = None
     try:
+        if not cap.isOpened():
+            raise RuntimeError(f'비디오를 열 수 없습니다: {source}')
+        fps = cap.get(cv2.CAP_PROP_FPS) or 25.0
+        total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
+        duration = args.duration
+        audio = extract_audio(source)
+        # 영상과 음성 모두 같은 구간까지만 전달한다. int16 샘플 경계를 유지한다.
+        if duration is not None:
+            audio = audio[:int(duration * 16000) * 2]
+        adapter = ASDAdapter(asd_settings, 0.0)
+        client = None
+        recorder = PipelineRecorder(args.outdir, args.tag, write_captions=not args.no_stt)
+        pipeline = Pipeline()
+        audio_cursor = 0
+        frame_idx = 0
+        scores = {}
+        caption_buffer = []
+        show_requested_exit = False
         if not args.no_stt:
             client = ClovaSTT(time_offset=0.0)
             client.start()
@@ -76,7 +80,7 @@ def run_file(source, args, config):
             target = int(media_time * 16000) * 2
             pending = []
             while audio_cursor < target and audio_cursor < len(audio):
-                end = min(audio_cursor + int(settings['audio_chunk_ms'] * 32), len(audio))
+                end = min(audio_cursor + int(settings['audio_chunk_ms'] * 32), len(audio), target)
                 chunk = audio[audio_cursor:end]
                 chunk_time = audio_cursor / 32000
                 pending.extend(adapter.audio(chunk, chunk_time))
@@ -141,7 +145,8 @@ def run_file(source, args, config):
     finally:
         if client:
             client.abort()
-        recorder.close()
+        if recorder:
+            recorder.close()
         cap.release()
         if ui_renderer is not None:
             cv2.destroyAllWindows()
@@ -175,11 +180,18 @@ def main():
         parser.error('audio_chunk_ms는 1000 이하여야 합니다.')
     if asd_settings['eval_window'] < asd_settings['eval_interval']:
         parser.error('asd.eval_window는 asd.eval_interval 이상이어야 합니다.')
-    if args.source != 'webcam':
-        return run_file(Path(args.source), args, config)
+    if args.source != 'webcam' and not args.check:
+        try:
+            return run_file(Path(args.source), args, config)
+        except KeyboardInterrupt:
+            print('영상 처리를 중단했습니다. 저장된 결과는 유지합니다.', flush=True)
+            return 0
+        except Exception as exc:
+            print(f'파이프라인 오류: {exc}', file=sys.stderr)
+            return 1
     if args.duration is None:
         args.duration = 30
-    client = cap = mic = pa = worker = reader = None
+    client = cap = mic = pa = worker = reader = recorder = None
     ui_renderer = None
     stop = threading.Event()
     mic_error = []
@@ -188,13 +200,13 @@ def main():
         pipeline = Pipeline()
         print('ASD 모델 준비 중…', flush=True)
         adapter = ASDAdapter(asd_settings, time.perf_counter())
-        if args.show:
+        if args.show and not args.check:
             import ui
             ui_renderer = ui.initialize(config)
         if not args.no_stt:
             client = ClovaSTT(time_offset=0.0)
         if args.check:
-            print('ASD 모델 / 파이프라인 설정 / STT 키 설정 확인 완료. 장치·API는 사용하지 않았습니다.')
+            print('ASD 모델 / 파이프라인 설정 확인 완료. 장치·API는 사용하지 않았습니다.')
             return 0
         import pyaudio
         cap = cv2.VideoCapture(args.camera)
@@ -214,7 +226,11 @@ def main():
         inbox = queue.Queue(maxsize=int(settings['input_queue_size']))
         outbox = queue.Queue(maxsize=int(settings['output_queue_size']))
         fanout = AudioFanout(inbox, client)
+        recorder = PipelineRecorder(args.outdir, args.tag, write_captions=not args.no_stt)
         origin = time.perf_counter()
+        epoch_origin = time.time()
+        frame_idx = 0
+        scores = {}
         adapter.set_origin(origin)
         worker = ASDWorker(adapter, inbox, outbox)
         worker.start()
@@ -239,7 +255,7 @@ def main():
         dropped_video = 0
         reported_error = False
         seen_tracks = set()
-        def collect(final_captions=(), frame=None):
+        def collect(final_captions=(), frame=None, frame_started=None):
             nonlocal client, last_state, reported_error
             speakers = []
             captions = list(final_captions)
@@ -261,14 +277,21 @@ def main():
                 except Exception as exc:
                     fanout.disable_stt(exc)
             # 모듈 연결 지점: 외부 응답 대신 공통 이벤트만 파이프라인에 전달한다.
-            state = pipeline.step(time.perf_counter()-origin, speakers=speakers, captions=captions)
+            now = time.perf_counter()-origin
+            state = pipeline.step(now, speakers=speakers, captions=captions)
+            recorder.write_captions(captions)
+            for event in speakers:
+                scores[event['track_id']] = event['score']
+            faces_snapshot = list(adapter.last_faces) if frame is not None else []
             if ui_renderer is not None and frame is not None:
-                faces_snapshot = list(adapter.last_faces)
                 ui_renderer.render(frame, state, faces_snapshot)
                 cv2.imshow('Glitter · Speaker UI', frame)
                 key = cv2.waitKey(1) & 0xFF
                 if key in (27, ord('q')):
                     stop.set()
+            if frame is not None:
+                loop_fps = 1 / max(time.perf_counter() - frame_started, 1e-9)
+                recorder.write_frame(epoch_origin + now, frame_idx, faces_snapshot, state, scores, loop_fps)
             for event in speakers:
                 if event['track_id'] not in seen_tracks:
                     seen_tracks.add(event['track_id'])
@@ -283,6 +306,7 @@ def main():
             while not stop.is_set() and time.perf_counter()-origin < args.duration:
                 if worker.error:
                     raise RuntimeError(worker.error)
+                frame_started = time.perf_counter()
                 ok, frame = cap.read()
                 timestamp = time.perf_counter()-origin
                 if not ok:
@@ -293,7 +317,8 @@ def main():
                 asd_frame = frame.copy() if ui_renderer is not None else frame
                 if worker.submit_video(timestamp, asd_frame):
                     dropped_video += 1
-                collect(frame=frame)
+                collect(frame=frame, frame_started=frame_started)
+                frame_idx += 1
                 if timestamp-last_report >= settings['report_interval']:
                     print(f'[진행] {timestamp:.1f}초 / 처리 영상 {worker.processed["video"]} / 건너뛴 영상 {dropped_video} / 음성 {fanout.samples/16000:.1f}초', flush=True)
                     last_report = timestamp
@@ -330,7 +355,7 @@ def main():
                 collect()
         if mic_error:
             raise RuntimeError(f'마이크 입력 실패: {mic_error[0]}')
-        print('통합 실행 종료. active는 안정화된 화자 정보이며, 인물 재식별은 후속 단계입니다.', flush=True)
+        print(f'통합 실행 종료. 결과: {args.outdir}/{args.tag}.*', flush=True)
     except Exception as exc:
         if mic_error:
             print(f'파이프라인 오류: 마이크 입력 실패: {mic_error[0]}', file=sys.stderr)
@@ -352,6 +377,8 @@ def main():
             except (OSError, ValueError) as exc:
                 print(f'[마이크 정리] {exc}', file=sys.stderr)
                 exit_code = 1
+        if recorder:
+            recorder.close()
         if pa:
             pa.terminate()
         if cap:
