@@ -181,7 +181,7 @@ def split_people_by_faces(
     person_mask: np.ndarray,
     faces: Sequence[Mapping[str, object]],
 ) -> list[np.ndarray]:
-    """하나의 사람 마스크를 얼굴 중심 사이의 경계로 나눠 개인별 마스크를 만든다."""
+    """사람 마스크를 얼굴 사이에서 나누고 높이 차이가 큰 이웃의 경계를 보정한다."""
     if person_mask.ndim != 2:
         raise ValueError('단일 채널 사람 마스크가 필요합니다.')
     if not faces:
@@ -201,9 +201,21 @@ def split_people_by_faces(
         return [np.zeros_like(person_mask) for _ in faces]
 
     frame_width = person_mask.shape[1]
-    centers = [item[0] for item in indexed]
     boundaries = [0]
-    boundaries.extend(int(round((left + right) / 2)) for left, right in zip(centers, centers[1:]))
+    for left_face, right_face in zip(indexed, indexed[1:]):
+        left_center, right_center = left_face[0], right_face[0]
+        boundary = (left_center + right_center) / 2
+        left_x, left_y, left_width, left_height = (float(value) for value in left_face[2])
+        right_x, right_y, right_width, right_height = (float(value) for value in right_face[2])
+        # 높이가 다른 착석자의 어깨가 인접 좌석에 걸치면, 얼굴 중심의
+        # 단순 중간선이 위쪽 사람의 어깨를 아래쪽 화자에게 배정할 수 있다.
+        if right_y + right_height < left_y:
+            boundary = min(boundary, max(left_x + left_width, right_x - right_width * 0.85))
+        elif left_y + left_height < right_y:
+            boundary = max(boundary, min(right_x, left_x + left_width * 1.85))
+        # 경계가 어느 한쪽 얼굴 중심을 넘어서 인물 영역을 비우지 않게 한다.
+        boundary = max(left_center, min(right_center, boundary))
+        boundaries.append(int(round(boundary)))
     boundaries.append(frame_width)
     results = [np.zeros_like(person_mask) for _ in faces]
     for seat_index, (_, original_index, bbox) in enumerate(indexed):

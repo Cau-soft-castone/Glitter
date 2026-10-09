@@ -48,7 +48,7 @@ class RendererTests(unittest.TestCase):
             item.stop()
         self.model_path.unlink(missing_ok=True)
 
-    def test_single_visible_speaker_colors_neutral_caption(self):
+    def test_neutral_caption_stays_neutral_with_one_visible_speaker(self):
         with patch.object(self.module, 'draw_caption_panels') as draw:
             frame = np.zeros((120, 160, 3), dtype=np.uint8)
             self.renderer.render(
@@ -59,7 +59,7 @@ class RendererTests(unittest.TestCase):
                 },
             )
             captions = draw.call_args.args[1]
-            self.assertEqual(captions, [{'text': '원문 자막', 'color': '#3BE8B0'}])
+            self.assertEqual(captions, [{'text': '원문 자막', 'color': None}])
             self.assertEqual(draw.call_args.kwargs['font_data'], b'font-data')
             self.assertEqual(draw.call_args.kwargs['max_captions'], 2)
 
@@ -137,6 +137,39 @@ class RendererTests(unittest.TestCase):
             colors.clear()
             self.renderer.render(frame, {'active': [], 'captions': []}, [face])
             self.assertEqual(colors, [])
+
+    def test_new_speaker_releases_previous_caption_outline(self):
+        frame = np.zeros((120, 160, 3), dtype=np.uint8)
+        faces = [
+            {'track_id': 1, 'bbox': (20, 20, 30, 40)},
+            {'track_id': 2, 'bbox': (80, 20, 30, 40)},
+        ]
+        first = {'track_id': 1, 'bbox': faces[0]['bbox'], 'color': '#3BE8B0'}
+        second = {'track_id': 2, 'bbox': faces[1]['bbox'], 'color': '#FFB347'}
+        colors = []
+        with patch.object(
+            self.module, 'draw_mask_outline',
+            side_effect=lambda _frame, _mask, color, _style, **_kwargs: colors.append(color),
+        ), patch.object(self.module, 'draw_caption_panels'):
+            self.renderer.render(frame, {'active': [first], 'captions': []}, faces)
+            colors.clear()
+            self.renderer.render(
+                frame,
+                {'active': [second], 'captions': [{'text': '첫 발화', 'color': '#3BE8B0'}]},
+                faces,
+            )
+            self.assertEqual(colors, ['#FFB347'])
+
+            colors.clear()
+            self.renderer.render(
+                frame,
+                {'active': [], 'captions': [
+                    {'text': '첫 발화', 'color': '#3BE8B0'},
+                    {'text': '둘째 발화', 'color': '#FFB347'},
+                ]},
+                faces,
+            )
+            self.assertEqual(colors, ['#FFB347'])
 
     def test_status_caption_normalizes_pipeline_and_preview_color_aliases(self):
         colors = {

@@ -7,6 +7,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))
 from ui.mask_cache import MaskCache
+from ui.human_segmenter import split_people_by_faces
 
 
 class FakeSegmenter:
@@ -32,6 +33,27 @@ class MaskCacheTests(unittest.TestCase):
         self.assertEqual(segmenter.calls, 2)
         cache.masks_for(frame, [{'track_id': 2, 'bbox': (10, 10, 40, 40)}], 1.09, segmenter)
         self.assertEqual(segmenter.calls, 3)
+
+    def test_higher_neighbor_shoulder_is_not_owned_by_lower_face(self):
+        person = np.full((720, 1080), 255, dtype=np.uint8)
+        faces = [
+            {'track_id': 3, 'bbox': (407, 382, 165, 177)},
+            {'track_id': 1, 'bbox': (791, 203, 180, 167)},
+        ]
+        middle, right = split_people_by_faces(person, faces)
+        self.assertEqual(int(middle[400, 500]), 255)
+        self.assertEqual(int(middle[500, 650]), 0)
+        self.assertEqual(int(right[500, 650]), 255)
+
+    def test_equal_height_faces_keep_center_split(self):
+        person = np.full((120, 300), 255, dtype=np.uint8)
+        left, right = split_people_by_faces(person, [
+            {'track_id': 1, 'bbox': (50, 20, 40, 40)},
+            {'track_id': 2, 'bbox': (210, 20, 40, 40)},
+        ])
+        self.assertEqual(int(left[70, 149]), 255)
+        self.assertEqual(int(left[70, 150]), 0)
+        self.assertEqual(int(right[70, 150]), 255)
 
 
 if __name__ == '__main__':

@@ -139,7 +139,7 @@ class UIRenderer:
         self.font_data = load_font_data(self.font_path)
         self.mask_cache = MaskCache(self.settings['mask_fps'])
         self._last_render_at = -float('inf')
-        self._track_colors: dict[int, str] = {}
+        self._last_active_speaker: tuple[int, str] | None = None
         self.model_path = ModelCache(
             self.settings['model_cache'],
             url=self.settings['model_url'],
@@ -178,54 +178,29 @@ class UIRenderer:
 
         # 얼굴이 확인된 활성 화자는 분할 마스크를 우선하고, 나머지는 bbox 실루엣으로 그린다.
         face_items = [item for item in (faces or ()) if isinstance(item, Mapping)]
-        for item in active:
-            track = item.get('track_id')
-            color = item.get('color')
+        if len(active) == 1:
+            track = active[0].get('track_id')
+            color = active[0].get('color')
             if isinstance(track, int) and isinstance(color, str):
-                self._track_colors[track] = color
+                self._last_active_speaker = (track, color)
+        elif len(active) > 1:
+            self._last_active_speaker = None
 
-        visible_colors = {
-            color.strip().upper(): color
-            for item in active
-            if isinstance((color := item.get('color')), str)
-        }
-        for face in face_items:
-            track = face.get('track_id')
-            color = self._track_colors.get(track) if isinstance(track, int) else None
-            if self._valid_bbox(face.get('bbox')) is not None and isinstance(color, str):
-                visible_colors[color.strip().upper()] = color
-        single_visible_color = next(iter(visible_colors.values())) if len(visible_colors) == 1 else None
-        display_captions = [
-            {**item, 'color': single_visible_color}
-            if not isinstance(item.get('color'), str) and single_visible_color is not None
-            else item
-            for item in captions
-        ]
-
-        # 실제 발화 상태는 변경하지 않고, 색상이 지정된 자막이 보이는 동안에만
-        # 같은 트랙의 현재 얼굴을 UI 표시 대상으로 유지한다.
-        caption_colors = {
-            color.strip().upper()
-            for item in display_captions
-            if isinstance((color := item.get('color')), str)
-        }
-        active_tracks = {
-            item.get('track_id') for item in active
-            if isinstance(item.get('track_id'), int)
-        }
+        # 활성 화자가 없을 때 현재 표시 중인 자막과 마지막 화자가 일치하면
+        # 그 사람의 최신 얼굴 위치에만 테두리를 유지한다.
         held = []
-        for face in face_items:
-            track = face.get('track_id')
-            bbox = self._valid_bbox(face.get('bbox'))
-            color = self._track_colors.get(track) if isinstance(track, int) else None
-            if (
-                isinstance(track, int)
-                and track not in active_tracks
-                and bbox is not None
-                and isinstance(color, str)
-                and color.strip().upper() in caption_colors
+        if not active and self._last_active_speaker is not None:
+            track, color = self._last_active_speaker
+            if any(
+                isinstance(item.get('color'), str)
+                and item['color'].strip().upper() == color.strip().upper()
+                for item in captions
             ):
-                held.append({'track_id': track, 'bbox': bbox, 'color': color})
+                for face in face_items:
+                    bbox = self._valid_bbox(face.get('bbox'))
+                    if face.get('track_id') == track and bbox is not None:
+                        held.append({'track_id': track, 'bbox': bbox, 'color': color})
+                        break
         rendered_active = [*active, *held]
         active_by_track = {
             item.get('track_id'): item for item in rendered_active
@@ -277,7 +252,7 @@ class UIRenderer:
                 fallback.append(item)
         draw_active_speakers(frame, fallback, self.neon_style)
 
-        visible_captions = display_captions if display_captions else (captions_for_active(active) if self.status_caption else [])
+        visible_captions = captions if captions else (captions_for_active(active) if self.status_caption else [])
         draw_caption_panels(
             frame, visible_captions, style=self.caption_style,
             font_data=self.font_data, max_captions=self.max_captions,
