@@ -39,8 +39,8 @@ live:
   audio_chunk_ms: 30
   input_queue_size: 160
   output_queue_size: 10000
-  camera_width: 640
-  camera_height: 480
+  camera_width: 1280
+  camera_height: 720
   shutdown_seconds: 20
   report_interval: 1
 
