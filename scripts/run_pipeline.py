@@ -237,9 +237,22 @@ def main():
         mic.start_stream()
 
         def read_audio():
+            overflow_reported = False
             try:
                 while not stop.is_set():
-                    pcm = mic.read(frames, exception_on_overflow=True)
+                    try:
+                        # A short PortAudio input overflow can happen while the
+                        # camera/UI loop is briefly busy. Keep the stream alive;
+                        # PyAudio will return the next available buffer.
+                        pcm = mic.read(frames, exception_on_overflow=False)
+                    except OSError as exc:
+                        if 'overflow' not in str(exc).lower():
+                            raise
+                        if not overflow_reported:
+                            print('[마이크 경고] 입력 버퍼가 잠시 넘쳐 해당 오디오 청크를 건너뜁니다.',
+                                  file=sys.stderr, flush=True)
+                            overflow_reported = True
+                        continue
                     fanout.feed(pcm)
             except Exception as exc:
                 mic_error.append(str(exc))
