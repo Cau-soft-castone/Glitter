@@ -254,7 +254,7 @@ API 호출 없이 터미널에서 시간 매칭·동시 발화 무색 처리·�
 Q 또는 Esc로 정상 종료하며, 옵션을 생략하면 창·UI 모델·네트워크를 사용하지 않는다.
 카메라와 마이크는 실제로 사용한다.
 VS Code 또는 터미널의 카메라·마이크 권한을 허용해야 한다.
-`--camera 0`, `--microphone 번호`로 장치를 선택한다. Ctrl+C로 종료한다.
+`--camera 0`으로 카메라를 선택한다. 마이크는 생략 시 시스템 기본 입력 장치를 사용하며, `--microphone 0`처럼 번호 또는 `--microphone MacBook`처럼 이름 일부(대소문자 무시)로 선택할 수 있다. 같은 이름이 여러 개면 첫 입력 장치를 선택한다. 시작 시 `[마이크] 번호: 이름`을 확인한다. Ctrl+C로 종료한다.
 
 터미널에 `[진행]`, `[화자 감지]`(추적 ID와 색), `[자막 수신]`, `[매칭]`이 출력된다.
 마이크 PCM은 한 번 읽어 ASD와 STT에 동일하게 전달하며, 음성 샘플 수를 시간 기준으로 쓴다.
@@ -333,7 +333,7 @@ ASD 평가 주기·처리 지연이 더해지며 실제 두 사람 입력으로 
 ./.venv/bin/python scripts/run_pipeline.py --check --no-stt
 
 # 2. 카메라 + 마이크 + CLOVA + 테두리/자막 화면: 3분
-./.venv/bin/python scripts/run_pipeline.py --show --duration 180 --tag demo_live
+./.venv/bin/python scripts/run_pipeline.py --show --duration 180 --microphone MacBook --tag demo_live
 
 # 3. 기존 녹화 파일로 같은 파이프라인 실행 (소리가 포함된 원본 영상 필요)
 ./.venv/bin/python scripts/run_pipeline.py --source "영상.mov" --duration 30 --show --tag demo_file

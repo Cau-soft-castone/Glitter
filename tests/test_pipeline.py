@@ -13,6 +13,53 @@ def speaker(track, start, end, score=0.9):
 
 
 class PipelineTests(unittest.TestCase):
+    def light(self, p, track, start=0):
+        return p.step(start + .12, speakers=[speaker(track, start+i*.04, start+(i+1)*.04)
+                                             for i in range(3)])
+
+    def test_unlit_tracks_do_not_consume_colors(self):
+        p = Pipeline()
+        p.step(.04, speakers=[speaker(i, 0, .04) for i in range(10)])
+        self.assertTrue(all(p.color_for(i) is None for i in range(10)))
+        self.light(p, 20, .1)
+        self.assertEqual(p.color_for(20), p.settings['colors'][0])
+
+    def test_expired_track_color_reused(self):
+        p = Pipeline()
+        self.light(p, 1)
+        color = p.color_for(1)
+        self.light(p, 2, 1)
+        self.assertIsNone(p.color_for(1))
+        self.assertEqual(p.color_for(2), color)
+
+    def test_same_track_keeps_color_before_expiration(self):
+        p = Pipeline()
+        self.light(p, 1)
+        color = p.color_for(1)
+        p.step(.32, speakers=[speaker(1, .12+i*.04, .16+i*.04, score=-1)
+                              for i in range(5)])
+        self.assertEqual(p.color_for(1), color)
+        state = self.light(p, 1, .32)
+        self.assertEqual(state['active'][0]['color'], color)
+
+    def test_many_expired_tracks_do_not_exhaust_palette(self):
+        p = Pipeline()
+        for track in range(12):
+            state = self.light(p, track, track*1.0)
+            self.assertEqual(len(state['active']), 1)
+            self.assertEqual(state['active'][0]['color'], p.settings['colors'][0])
+
+    def test_caption_reserves_color_until_expiration(self):
+        p = Pipeline()
+        self.light(p, 1)
+        color = p.color_for(1)
+        p.step(.2, captions=[dict(t_start=0, t_end=.12, text='첫 화자')])
+        state = self.light(p, 2, 1)
+        self.assertNotEqual(p.color_for(2), color)
+        self.assertEqual(state['captions'][0]['color'], color)
+        self.light(p, 3, 6)
+        self.assertEqual(p.color_for(3), color)
+
     def test_step_connects_modules_and_expires_without_input(self):
         p = Pipeline()
         state = p.step(2, speakers=[speaker(0, 0, 2)],
@@ -39,9 +86,9 @@ class PipelineTests(unittest.TestCase):
 
     def test_delayed_caption_uses_history(self):
         p = Pipeline()
-        p.push_speaker(speaker(0, 0, 2))
+        self.light(p, 0)
+        p.push_caption(dict(t_start=0, t_end=.12, text='첫 사람'), received_at=.2)
         p.push_speaker(speaker(1, 2, 4))
-        p.push_caption(dict(t_start=0, t_end=2, text='첫 사람'), received_at=3)
         self.assertEqual(p.snapshot(3)['captions'][0]['color'], p.settings['colors'][0])
 
     def test_simultaneous_is_neutral_but_turn_taking_is_not(self):
@@ -75,10 +122,11 @@ class PipelineTests(unittest.TestCase):
 
     def test_late_asd_can_complete_match(self):
         p = Pipeline()
-        p.push_caption(dict(t_start=0, t_end=2, text='먼저 온 자막'), received_at=3)
-        self.assertIsNone(p.snapshot(3)['captions'][0]['color'])
-        p.push_speaker(speaker(0, 0, 2))
-        self.assertIsNotNone(p.snapshot(4)['captions'][0]['color'])
+        p.push_caption(dict(t_start=0, t_end=.12, text='먼저 온 자막'), received_at=.15)
+        self.assertIsNone(p.snapshot(.15)['captions'][0]['color'])
+        for i in range(3):
+            p.push_speaker(speaker(0, i*.04, (i+1)*.04))
+        self.assertIsNotNone(p.snapshot(.2)['captions'][0]['color'])
 
 
 if __name__ == '__main__':

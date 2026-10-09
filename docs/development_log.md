@@ -135,3 +135,27 @@ API 키, 개인 경로, 원본 영상과 실행 결과 파일은 기록하지 �
 - 전체 자동 테스트 71개 통과. 실제 다인 카메라·UI 장시간 통합 시험은 아직 남아 있다.
 - 자막 유지에 따른 복수 테두리, 옆 사람 쪽으로 이어지는 윤곽, 무색 자막의 UI 폴백은 담당자 확인 사항으로 남겼다.
 - 상세 근거와 한계는 `docs/demo_verification_2026-10-08.md`에 기록했다. 성능 최적화는 하지 않았다.
+
+## 2026-10-09 — 요청서 작업 1·2·3: 마이크 시계·장치 선택·색 회수
+
+- `docs/request_pipeline_2026-10-09.md` 기준, 최신 `origin/main`에서 `pipeline-clock-colors` 기능 브랜치를 만들었다.
+- 작업 1: 마이크 시작과 첫 청크 버리기를 마친 뒤 세션 시계·epoch·ASD 기준점을 잡고 작업자를 시작한다. AudioFanout의 샘플 시계는 유지한다. 진행 로그는 같은 시점의 벽시계·음성 시간을 비교하며 차이가 1초를 넘으면 한 번 경고한다.
+- 작업 2: 마이크 번호, 대소문자 무시 이름 부분 일치, 시스템 기본 입력 선택을 지원한다. 선택 장치 이름을 출력하고, 찾지 못하면 입력 장치 목록과 함께 종료한다. README 데모 명령에 이름 선택을 반영했다.
+- 작업 3: 안정화된 첫 점등 시 색을 배정하고 만료된 트랙의 색을 회수한다. 표시 중인 자막의 색은 자막이 만료될 때까지 예약한다. 소등 후 만료 전 재점등은 같은 색을 유지한다. 이미 회수한 트랙의 뒤늦은 자막은 색을 추측하지 않는다.
+- 코드 변경은 `scripts/run_pipeline.py`, `src/pipeline/core.py`, `tests/`에 한정했다. 외부 이벤트 필드·6색 팔레트·ASD·UI·평가 코드·의존성 핀은 변경하지 않았다. 선택 사항인 `run_stt.py`는 수정하지 않았다.
+
+### 요청서 검증 결과
+
+| 명령 (`.venv` Python 사용) | 결과 |
+|---|---|
+| `source .venv/bin/activate && python -m pip install -r requirements.txt` | 종료 0, 기존 설치 충족, 의존성 변경 없음 |
+| `python -m unittest discover -s tests -p 'test_*.py'` | 81개 통과 (기존 74개 + 신규 7개) |
+| `python scripts/run_pipeline.py --check --no-stt` | 종료 0, 모델·설정 확인 |
+| `python scripts/run_pipeline.py --duration 20 --no-stt --microphone MacBook` | 종료 0, `[마이크] 0: MacBook Air 마이크`, 진행 0.0~19.0초의 모든 출력에서 경과/음성 값 일치 (0.1초 표시 정밀도), 차이 0.3초 이내 |
+| `python scripts/run_pipeline.py --duration 60 --no-stt --show` | 종료 0, 기본 장치도 MacBook Air 마이크, 출력 시계 차이 최대 0.1초, `color=None` 없음, track 1·5·7의 유색 active 출력 확인 |
+
+- 60초 결과 CSV는 1,678행 중 `is_speaking=1` 219행이다. 화면 렌더러를 켠 상태에서 유색 점등 데이터를 전달했고 정상 종료했다. 실제 테두리 모양의 육안 판정은 별도 확인이 필요하다.
+- 아이폰 연속성 마이크 실기기는 이번에 테스트하지 않았다. 시작 지연을 주는 가짜 장치 테스트로 워밍업 후 origin 설정과 첫 전달 오디오 시각 0을 검증했다.
+- 검증은 `--no-stt`로 진행했다. 일시적 오버플로로 이미 손실된 음성의 복구나 장시간 하드웨어 시계 드리프트 보정은 이번 범위가 아니다.
+- 실행 결과·미디어·비밀값은 커밋하지 않는다.
+- 추가 독립 ASD 확인: `python scripts/run_asd.py --source "원본 MOV 경로" --tag clock_colors_regression --headless` 종료 0, 1,180프레임 처리. append_video 평균 50.4fps/p50 54.2fps(기존 `mentor_video_asd_fps.txt`: 평균 30.1/p50 33.4). 실행 환경과 기존 측정 조건이 달라 개선 효과로 해석하지 않는다. 전체 처리 속도는 약 11.7fps로, 실시간 목표 달성을 의미하지 않는다. Python 캐시 쓰기 경고가 있었으나 결과 생성은 완료됐다.

@@ -68,9 +68,9 @@ class StabilizerTests(unittest.TestCase):
         self.assertEqual(self.active(1), [])
         self.feed(range(3, 6))
         self.assertEqual(self.active(2), [])
-        # 늦은 판정도 과거 자막의 매칭에는 사용할 수 있다.
+        # 색을 회수한 뒤 도착한 과거 자막은 새 화자의 색을 추측하지 않는다.
         self.pipeline.push_caption(dict(t_start=0, t_end=.24, text='지난 발언'), received_at=2)
-        self.assertIsNotNone(self.pipeline.snapshot(2)['captions'][0]['color'])
+        self.assertIsNone(self.pipeline.snapshot(2)['captions'][0]['color'])
 
     def test_two_speakers_active_but_overlap_caption_neutral(self):
         for track in (0, 1):

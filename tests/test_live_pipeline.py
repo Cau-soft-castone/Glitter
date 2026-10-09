@@ -96,7 +96,8 @@ class LiveTests(unittest.TestCase):
         pipeline = Pipeline()
         pipeline.push_speaker(outbox.get_nowait())
         pipeline.push_caption(dict(t_start=0, t_end=1, text='발언'), received_at=2)
-        self.assertIsNotNone(pipeline.snapshot(2)['captions'][0]['color'])
+        self.assertEqual(pipeline.snapshot(2)['captions'], [{'text': '발언', 'color': None}])
+        self.assertEqual(pipeline._history[-1], event)
 
     def test_adapter_uses_source_time_not_processing_time(self):
         adapter = ASDAdapter.__new__(ASDAdapter)
@@ -153,6 +154,76 @@ class LiveTests(unittest.TestCase):
         self.assertTrue(inbox.empty())
 
 class CommandTests(unittest.TestCase):
+    def test_origin_follows_warmup_and_first_audio_starts_at_zero(self):
+        import importlib.util
+        import contextlib
+        import io
+        import time
+        import types
+        from unittest.mock import Mock
+        spec = importlib.util.spec_from_file_location('clock_command_test',
+            Path(__file__).resolve().parents[1] / 'scripts/run_pipeline.py')
+        command = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(command)
+        moments, audio_times = {}, []
+        reads = []
+        def read(frames, **kwargs):
+            time.sleep(frames/16000)
+            reads.append(time.perf_counter())
+            return bytes(frames*2)
+        mic = Mock()
+        mic.start_stream.side_effect = lambda: time.sleep(.15)
+        mic.read.side_effect = read
+        pa = Mock()
+        pa.get_device_count.return_value = 1
+        pa.get_device_info_by_index.return_value = dict(index=0, name='MacBook', maxInputChannels=1)
+        pa.get_default_input_device_info.return_value = pa.get_device_info_by_index.return_value
+        pa.open.return_value = mic
+        camera = Mock()
+        def frame():
+            time.sleep(.01)
+            return True, np.zeros((10, 10, 3), dtype=np.uint8)
+        camera.read.side_effect = frame
+        adapter = Mock(last_faces=[])
+        adapter.set_origin.side_effect = lambda origin: moments.update(origin=origin)
+        adapter.video.return_value = []
+        adapter.finish.return_value = []
+        def audio(pcm, timestamp):
+            audio_times.append(timestamp)
+            return []
+        adapter.audio.side_effect = audio
+        with tempfile.TemporaryDirectory() as folder, \
+             patch.object(command, 'ASDAdapter', return_value=adapter), \
+             patch.object(command.cv2, 'VideoCapture', return_value=camera), \
+             patch.dict(sys.modules, {'pyaudio': types.SimpleNamespace(PyAudio=lambda: pa, paInt16=8)}), \
+             patch.object(sys, 'argv', ['run_pipeline.py', '--duration', '.15', '--no-stt', '--outdir', folder]), \
+             contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(command.main(), 0)
+        self.assertGreaterEqual(moments['origin'], reads[0])
+        self.assertLess(moments['origin'] - reads[0], .03)
+        self.assertEqual(audio_times[0], 0)
+        self.assertEqual(len(audio_times), len(reads)-1)
+
+    def test_microphone_number_name_default_and_missing(self):
+        import importlib.util
+        from unittest.mock import Mock
+        spec = importlib.util.spec_from_file_location('device_command_test',
+            Path(__file__).resolve().parents[1] / 'scripts/run_pipeline.py')
+        command = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(command)
+        devices = [dict(index=0, name='출력', maxInputChannels=0),
+                   dict(index=1, name='MacBook Air 마이크', maxInputChannels=1),
+                   dict(index=2, name='MacBook 외부', maxInputChannels=1)]
+        pa = Mock()
+        pa.get_device_count.return_value = len(devices)
+        pa.get_device_info_by_index.side_effect = devices.__getitem__
+        pa.get_default_input_device_info.return_value = devices[1]
+        for selector in (None, '1', 'macbook'):
+            self.assertEqual(command.select_microphone(pa, selector), devices[1])
+        self.assertEqual(command.select_microphone(pa, '2'), devices[2])
+        with self.assertRaisesRegex(RuntimeError, 'MacBook Air'):
+            command.select_microphone(pa, '없는 장치')
+
     def test_full_command_with_fake_devices_and_stt(self):
         import importlib.util
         import contextlib
@@ -172,6 +243,10 @@ class CommandTests(unittest.TestCase):
                 time.sleep(frames/16000)
                 return bytes(frames*2)
         class PA:
+            def get_device_count(self): return 1
+            def get_device_info_by_index(self, i):
+                return dict(index=0, name='MacBook 테스트', maxInputChannels=1)
+            def get_default_input_device_info(self): return self.get_device_info_by_index(0)
             def open(self, **kwargs): return Mic()
             def terminate(self): pass
         class Camera:
@@ -226,7 +301,7 @@ class CommandTests(unittest.TestCase):
              patch.object(command.cv2, 'VideoCapture', return_value=Camera()), \
              patch.dict(sys.modules, {'pyaudio': types.SimpleNamespace(PyAudio=PA, paInt16=8)}), \
              patch.object(sys, 'argv', ['run_pipeline.py', '--duration', '0.24', '--outdir', folder.name]), \
-             patch.object(Mic, 'read', side_effect=OSError('Microphone disconnected')), \
+             patch.object(Mic, 'read', side_effect=[bytes(960), OSError('Microphone disconnected')]), \
              patch.object(Mic, 'stop_stream', side_effect=OSError('Stream not open')), \
              patch.object(Mic, 'close', side_effect=OSError('Stream not open')), \
              contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(errors):

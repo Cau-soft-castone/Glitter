@@ -55,9 +55,6 @@ class Pipeline:
             raise ValueError('track_id는 0 이상의 정수여야 합니다.')
         if not math.isfinite(event['score']):
             raise ValueError('score는 유한한 숫자여야 합니다.')
-        track = event['track_id']
-        if track not in self._colors and len(self._colors) < len(self.settings['colors']):
-            self._colors[track] = self.settings['colors'][len(self._colors)]
         self._display.push(event, self._now)
         self._history.append(deepcopy(event))
         while len(self._history) > int(self.settings['max_history_events']):
@@ -70,7 +67,7 @@ class Pipeline:
         if event['t_end'] > received_at:
             raise ValueError('자막 종료 시각이 도착 시각보다 늦습니다. 시간축을 확인해 주세요.')
         if event['text'].strip():
-            self._captions.append((deepcopy(event), received_at))
+            self._captions.append((deepcopy(event), received_at, {}))
 
     def _advance(self, now):
         if not math.isfinite(now) or now < self._now:
@@ -83,7 +80,7 @@ class Pipeline:
             self._captions.popleft()
 
     def color_for(self, track_id: int) -> str | None:
-        """현재 세션에서 배정한 색. 팔레트 초과 또는 미등록 ID는 None."""
+        """점등된 트랙에 배정한 색. 미점등·회수된 ID는 None."""
         return self._colors.get(track_id)
 
     def step(self, now: float, *, speakers=(), captions=()) -> DisplayState:
@@ -103,13 +100,36 @@ class Pipeline:
 
     def snapshot(self, now: float) -> DisplayState:
         self._advance(now)
-        captions = []
-        for event, _ in self._captions:
-            # 보관 기한보다 늦은 자막에는 불완전한 기록으로 색을 추측하지 않는다.
+        # 안정화기가 만료된 트랙을 제거하도록 먼저 갱신한다.
+        self._display.snapshot(now, self.color_for)
+        matched = []
+        for event, _, saved in self._captions:
             track = None if event['t_start'] < self._history_floor else match_speaker(
                 event, list(self._history), score_threshold=self.score_threshold,
                 min_coverage=self.settings['min_coverage'])
-            # 같은 추적 ID는 세션 내 고정 색. 재식별과 색상 재할당은 3단계.
-            color = self._colors.get(track)
+            # 표시된 자막의 색은 트랙 만료 후에도 자막 수명 동안 예약한다.
+            if saved.get('track') != track:
+                saved.clear()
+            if track in self._colors:
+                saved.update(track=track, color=self._colors[track])
+            matched.append((event, track, saved))
+        reserved = {saved.get('color') for _, _, saved in matched}
+        self._colors = {track: color for track, color in self._colors.items()
+                        if track in self._display._tracks or color in reserved}
+
+        def assign_color(track):
+            if track not in self._colors:
+                used = set(self._colors.values()) | reserved
+                available = next((c for c in self.settings['colors'] if c not in used), None)
+                if available is not None:
+                    self._colors[track] = available
+            return self.color_for(track)
+
+        active = self._display.snapshot(now, assign_color)
+        captions = []
+        for event, track, saved in matched:
+            color = saved.get('color', self._colors.get(track))
+            if color is not None:
+                saved.update(track=track, color=color)
             captions.append({'text': event['text'], 'color': color})
-        return {'active': self._display.snapshot(now, self.color_for), 'captions': captions}
+        return {'active': active, 'captions': captions}

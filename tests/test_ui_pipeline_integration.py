@@ -166,6 +166,10 @@ class ShowIntegrationTests(unittest.TestCase):
                 return bytes(frames * 2)
 
         class PyAudio:
+            def get_device_count(self): return 1
+            def get_device_info_by_index(self, i):
+                return dict(index=0, name='MacBook 테스트', maxInputChannels=1)
+            def get_default_input_device_info(self): return self.get_device_info_by_index(0)
             def open(self, **_kwargs):
                 return Microphone()
 

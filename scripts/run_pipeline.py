@@ -152,12 +152,34 @@ def run_file(source, args, config):
             cv2.destroyAllWindows()
 
 
+def select_microphone(pa, selector):
+    """번호·이름 또는 시스템 기본 입력 장치를 선택한다."""
+    devices = [pa.get_device_info_by_index(i) for i in range(pa.get_device_count())]
+    devices = [d for d in devices if d['maxInputChannels'] > 0]
+    if selector is None:
+        try:
+            return pa.get_default_input_device_info()
+        except OSError:
+            pass
+    else:
+        try:
+            index = int(selector)
+        except ValueError:
+            matches = [d for d in devices if selector.casefold() in d['name'].casefold()]
+        else:
+            matches = [d for d in devices if int(d['index']) == index]
+        if matches:
+            return matches[0]
+    listing = '\n'.join(f"  {int(d['index'])}: {d['name']}" for d in devices)
+    raise RuntimeError(f'마이크를 찾을 수 없습니다: {selector!r}\n사용 가능한 입력 장치:\n{listing or "  없음"}')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--source', default='webcam', help='webcam 또는 영상 파일 경로. 파일은 미디어 시간축으로 처리')
     parser.add_argument('--duration', type=float, help='웹캠은 실행 시간(기본 30초), 파일은 앞 N초만 처리(생략 시 전체)')
     parser.add_argument('--camera', type=int, default=0)
-    parser.add_argument('--microphone', type=int)
+    parser.add_argument('--microphone', help='장치 번호 또는 이름 일부. 생략하면 시스템 기본 입력 장치')
     parser.add_argument('--no-stt', action='store_true', help='CLOVA 호출 없이 ASD 입력만 점검')
     parser.add_argument('--tag', default='session', help='결과 파일 이름 접두어')
     parser.add_argument('--outdir', default=str(ROOT / 'scripts' / 'results'), help='결과 저장 폴더')
@@ -218,15 +240,20 @@ def main():
         if not ok:
             raise RuntimeError('카메라 영상을 읽을 수 없습니다.')
         pa = pyaudio.PyAudio()
+        device = select_microphone(pa, args.microphone)
         frames = int(16000*settings['audio_chunk_ms']/1000)
         mic = pa.open(format=pyaudio.paInt16, channels=1, rate=16000, input=True,
-                      frames_per_buffer=frames, input_device_index=args.microphone, start=False)
+                      frames_per_buffer=frames, input_device_index=int(device['index']), start=False)
+        print(f"[마이크] {int(device['index'])}: {device['name']}", flush=True)
         if client:
             client.start()
         inbox = queue.Queue(maxsize=int(settings['input_queue_size']))
         outbox = queue.Queue(maxsize=int(settings['output_queue_size']))
         fanout = AudioFanout(inbox, client)
         recorder = PipelineRecorder(args.outdir, args.tag, write_captions=not args.no_stt)
+        # 장치 기동 지연과 첫 버퍼는 세션 시간에 포함하지 않는다.
+        mic.start_stream()
+        mic.read(frames, exception_on_overflow=False)
         origin = time.perf_counter()
         epoch_origin = time.time()
         frame_idx = 0
@@ -234,16 +261,14 @@ def main():
         adapter.set_origin(origin)
         worker = ASDWorker(adapter, inbox, outbox)
         worker.start()
-        mic.start_stream()
 
         def read_audio():
             overflow_reported = False
             try:
                 while not stop.is_set():
                     try:
-                        # A short PortAudio input overflow can happen while the
-                        # camera/UI loop is briefly busy. Keep the stream alive;
-                        # PyAudio will return the next available buffer.
+                        # 일시적인 입력 오버플로는 다음 버퍼부터 계속 읽는다.
+                        # 손실된 음성을 복구하거나 시계 누적 차이를 보정하지는 않는다.
                         pcm = mic.read(frames, exception_on_overflow=False)
                     except OSError as exc:
                         if 'overflow' not in str(exc).lower():
@@ -268,6 +293,7 @@ def main():
         dropped_video = 0
         reported_error = False
         seen_tracks = set()
+        clock_warning = False
         def collect(final_captions=(), frame=None, frame_started=None):
             nonlocal client, last_state, reported_error
             speakers = []
@@ -305,10 +331,10 @@ def main():
             if frame is not None:
                 loop_fps = 1 / max(time.perf_counter() - frame_started, 1e-9)
                 recorder.write_frame(epoch_origin + now, frame_idx, faces_snapshot, state, scores, loop_fps)
-            for event in speakers:
+            for event in state['active']:
                 if event['track_id'] not in seen_tracks:
                     seen_tracks.add(event['track_id'])
-                    print(f"[화자 감지] track_id={event['track_id']} / color={pipeline.color_for(event['track_id'])} / 발화 점수 임계값은 별도 적용", flush=True)
+                    print(f"[화자 감지] track_id={event['track_id']} / color={event['color']}", flush=True)
             for caption in captions:
                 print('[자막 수신]', json.dumps(caption, ensure_ascii=False), flush=True)
             if state != last_state:
@@ -333,7 +359,12 @@ def main():
                 collect(frame=frame, frame_started=frame_started)
                 frame_idx += 1
                 if timestamp-last_report >= settings['report_interval']:
-                    print(f'[진행] {timestamp:.1f}초 / 처리 영상 {worker.processed["video"]} / 건너뛴 영상 {dropped_video} / 음성 {fanout.samples/16000:.1f}초', flush=True)
+                    elapsed = time.perf_counter()-origin
+                    audio_seconds = fanout.samples/16000
+                    print(f'[진행] {elapsed:.1f}초 / 처리 영상 {worker.processed["video"]} / 건너뛴 영상 {dropped_video} / 음성 {audio_seconds:.1f}초', flush=True)
+                    if abs(elapsed-audio_seconds) > 1.0 and not clock_warning:
+                        print('[시계 경고] 경과 시간과 음성 시간이 1초 넘게 벌어졌습니다. 마이크 입력을 확인해 주세요.', flush=True)
+                        clock_warning = True
                     last_report = timestamp
         except KeyboardInterrupt:
             print('종료 요청: 남은 결과를 정리합니다.', flush=True)
