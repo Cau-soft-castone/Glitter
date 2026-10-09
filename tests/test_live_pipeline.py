@@ -220,18 +220,18 @@ class CommandTests(unittest.TestCase):
         self.assertIn('track_id=42', output.getvalue())
         self.assertIn('"active": [{"track_id": 42', output.getvalue())
 
-        # 읽기 오류 뒤 stop/close 오류가 발생해도 최초 원인이 보존되어야 한다.
+        # 실제 장치 오류는 여전히 원인을 보존하고 실행을 중단해야 한다.
         errors = io.StringIO()
         with patch.object(command, 'ASDAdapter', Adapter), patch.object(command, 'ClovaSTT', Client), \
              patch.object(command.cv2, 'VideoCapture', return_value=Camera()), \
              patch.dict(sys.modules, {'pyaudio': types.SimpleNamespace(PyAudio=PA, paInt16=8)}), \
              patch.object(sys, 'argv', ['run_pipeline.py', '--duration', '0.24', '--outdir', folder.name]), \
-             patch.object(Mic, 'read', side_effect=OSError('Input overflowed')), \
+             patch.object(Mic, 'read', side_effect=OSError('Microphone disconnected')), \
              patch.object(Mic, 'stop_stream', side_effect=OSError('Stream not open')), \
              patch.object(Mic, 'close', side_effect=OSError('Stream not open')), \
              contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(errors):
             self.assertEqual(command.main(), 1)
-        self.assertIn('마이크 입력 실패: Input overflowed', errors.getvalue())
+        self.assertIn('마이크 입력 실패: Microphone disconnected', errors.getvalue())
 
 
 if __name__ == '__main__':
