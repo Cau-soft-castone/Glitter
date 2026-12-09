@@ -1,0 +1,191 @@
+# 튜닝값은 이 파일 한 곳에만 둔다 (개발 규칙: README.md). 절 = 담당 = 그 값을 읽는 코드.
+#   stt      은찬  src/stt/client.py
+#   asd      상민  scripts/run_asd.py, src/asd/pipeline_adapter.py, src/pipeline/core.py(on_thr 참조)
+#   live     은찬  scripts/run_pipeline.py — 장치·큐·종료만. 판정값은 asd 절을 읽는다
+#   pipeline 은찬  src/pipeline/core.py — 자막 매칭·표시만. 임계값은 asd.on_thr 를 읽는다
+#   eval     상민  라벨링 규칙·평가 스크립트 — 집계 기준만. 얼굴 폭은 asd.min_face_px 를 읽는다
+# 2026-09-22 미팅 결정으로 중복값 통합 (docs/development_log.md 2026-09-22 미팅 3-7)
+
+stt:
+  chunk_ms: 100
+  # 전송 대기 큐. 파이프라인이 넣는 청크는 asd.audio_chunk_ms(30ms) 라 100 이면 3초뿐이다. 270초 연결 교체 때 CLOVA 의
+  # 마지막 응답을 기다리는 동안 큐를 비우지 않는데, 12/4 학교 망에서 3초를 넘겨 버퍼가 차고 STT 가 통째로 꺼졌다 → 30초.
+  queue_chunks: 1000
+  connect_timeout: 10
+  # 마지막 응답 대기 시한. 270초 교체 때도 이 시간 안에 CLOVA 응답이 없으면 그 연결을 끊고 새로 잇는다(12/9).
+  finish_timeout: 15
+  # CLOVA의 연결 수명(5분) 전에 스트림을 교체한다.
+  reconnect_seconds: 270
+  reconnect_attempts: 3
+  reconnect_delay: 1
+  # STT 가 통째로 죽었을 때(큐 초과·재연결 실패) 실행 루프가 새 세션을 만들어 다시 붙이기까지의 간격(초).
+  # 실패하면 두 배씩 늘려 restart_max_delay 까지, 방이 닫힐 때까지 계속 시도한다 (12/9, src/pipeline/live.py SttSupervisor).
+  restart_delay: 3
+  restart_max_delay: 30
+  language: ko
+  # 10/27 3인 라이브 비교: 3000/800 → 2000/500 으로 자막 체감 지연 3.3→2.3초(말 시작 기준 p50).
+  # 자막이 짧게 잘리지만 읽기에 불편하지 않다고 팀 확인. 틀린 색 0, 무색 7→10개.
+  gap_ms: 500
+  segment_ms: 2000
+
+# 화자 판정 튜닝. 근거는 docs/experiments.md §2-M (AVA 실측). 점수는 로짓이며 확률이 아니다.
+asd:
+  model_dir: ~/.cache/deeptalk_asd
+  on_thr: -0.4           # 켜짐 임계. 10/24 웹캠 1인 실측: 0.4 → 재현율 31%, -0.4 → 68% (침묵 오경보 1%). AVA F1 최대점은 0.4였으나 웹캠 점수가 전반적으로 낮음(발화 p50 ≈ 0, 침묵 ≈ -1.7). 자막 매칭 임계로도 사용
+  off_thr: -1.0          # 꺼짐 임계 (히스테리시스). 침묵 p50 -1.7 과 on_thr 사이. on_thr 보다 낮아야 한다
+  rel_margin: 0.5        # 다인: 같은 시각 최고 점수보다 이만큼 낮은 트랙은 이벤트 제외. 10/9 3인 리허설 타인 대비 차이 p25 +0.50. 0/빈값=끔
+  crop_face_px: 90       # 모델 입력 크롭 전에 얼굴 패치를 이 폭으로 축소. 10/24 1인 실측 발화 p50 -0.01→+0.42 (AVA 작은 얼굴 분포에 맞춤). 0/빈값=끔
+  eval_interval: 0.2     # 슬라이딩 평가 주기(초). 비동기 계산이라 0.2 로 줄여도 드롭 동일, 이벤트 도착 지연 p90 0.45→0.33s (10/9 하네스)
+  eval_window: 1.0       # 평가 창(초). 1.5~2.0 은 이득 없고 비용만 증가 (§M.2)
+  eval_recent: 0.5       # 창 안에서 점수로 쓰는 최근 구간(초)
+  min_window: 0.3        # 이보다 짧은 구간은 평가하지 않음
+  face_max_age: 0.5      # 이보다 오래된 얼굴 박스는 이벤트에 쓰지 않음(초)
+  min_face_px: 64        # 이 폭(px) 미만 얼굴은 판정·표시·평가에서 제외 (7.3절)
+  reid_iou: 0.25         # 위치 기반 id 승계: 새 얼굴이 방금 사라진 트랙의 마지막 박스와 이 IoU 이상 겹치면 그 id 를 물려받음 (11/4, FR-03)
+  reid_gap_s: 3.0        # 사라진 트랙이 승계 대상으로 남는 시간(초). 10/9 옆모습 클립의 재등장 간격 2.0~2.2초를 덮음. 자리 이동은 범위 밖
+  hold: 0.8              # 표시 유지 기준(초). eval_session 의 "직전 발화에서 이어짐" 판정 창. 제품 stabilizer stale_seconds 0.8 과 같은 값
+  judge_hold: 0.6        # run_asd SlidingJudge: 마지막 평가 틱 뒤 이만큼 지나면 소등 (12/1 전까지 코드에 0.6 하드코딩, 값 그대로 config 로 옮김)
+  region_hold: 0         # run_asd RegionHold(위치 기반 유지, 초). 판정기가 꺼진 뒤에도 같은 자리를 이만큼 더 켜 둬 평가 꼬리를 0.8초 부풀렸다(12/1 실측 오경보 44.9→31.8%). 제품 경로엔 없는 유지이고 id 끊김은 track_alias 가 맡으므로 0. 0=끔
+  persist: 0.5           # utterance 모드에서 마지막 판정을 유지하는 시간(초)
+  speaking_threshold: 0.4  # utterance 모드 임계 (run_asd --judge utterance 전용)
+  ort_threads: 4         # LR-ASD ONNX 세션 intra_op 스레드. 0/빈값=제한 없음. UI 동시 실행 시 경합 완화 (10/9 실측)
+  async_eval: true       # 점수 계산을 별도 스레드에서. false 면 검출 스레드에서 동기 계산 (10/9 3인 드롭 62% 대응)
+
+# 통합 실행: 장치 입력, 큐 한도, 종료. 판정값은 asd 절.
+live:
+  audio_chunk_ms: 30
+  input_queue_size: 160
+  output_queue_size: 10000
+  camera_width: 1280
+  camera_height: 720
+  shutdown_seconds: 20
+  report_interval: 1
+
+# 자막–화자 매칭·표시. 화자 점수 임계는 asd.on_thr.
+pipeline:
+  # 자막 화자 결정 (11/3 10/27 라이브 시뮬레이션, docs/experiments.md §8-6)
+  overlap_min_s: 0.5   # 두 트랙 발화가 자막 안에서 이만큼 이상 겹치면 동시 발화 → 무색. 교대 겹침은 0.2~0.45초라 무시된다
+  tail_min_s: 0.2      # 후보가 여럿일 때 자막 끝에 가장 가까운 트랙을 고른다. 그 트랙의 자막 안 발화가 이보다 짧으면 무색
+  tail_gap_s: 0.1      # 두 트랙이 자막 끝에서 이 간격 안에 같이 끝나면 구분 불가 → 무색
+  min_coverage: 0.6    # scripts/play_neon_preview.py(UI 미리보기의 CSV 색 결정) 전용. 자막 매칭(matcher)은 11/3 부터 쓰지 않는다
+  history_seconds: 30
+  max_history_events: 10000
+  caption_seconds: 5
+  max_captions: 3
+  # 표시 지연(초). 화면을 이만큼 늦게 내보내 그 사이 도착한 판정·자막을 '그 프레임 시각'에 그린다 → 영상 기준 지연 ≈ 0.
+  # 방 모드(--relay, 화면만 보는 자리)에서만 자동 적용. 한 방에서 노트북 1대로 같이 볼 때(--show)는 눈앞 사람과 어긋나므로 0 (켜려면 --display-delay N).
+  # 1.0 = 11/10 모임 1 체감으로 확정(1.5 는 "자막이 입보다 먼저" 느낌). 자막 도착 p50 0.7~1.05초라 절반쯤은 문장 끝에, 나머지는 0.3~0.5초 뒤에 붙는다 (experiments.md §12).
+  # 파일 모드(평가)에는 적용되지 않는다. 실행 시 --display-delay 로 덮어쓸 수 있다 (11/9, 2차 멘토링 피드백).
+  display_delay_s: 1.0
+  # 판정 앞당김 Δ(초). 표시 지연 D 중 이만큼을 화자 판정에 돌린다: 화면은 T 프레임, 테두리는 T+Δ 시각의 안정화기 상태 (자막은 T 그대로).
+  # 점수가 최근 0.5초 평균이라 점등·소등이 0.25초씩 늦고 소등은 히스테리시스로 0.75초 더 늦는 꼬리를 되돌린다 (experiments.md §17).
+  # t1 모사: 0.5 → mAP 0.88·지연 p90 0.31, 0.25 → 0.87·0.52(선점등 포함 0.37). 이벤트 도착(계산 0.3~0.5초)이 D−Δ 안에 들어야 하므로 D=1.0 이면 0.5 가 상한선.
+  # 12/3 맥 실기: 0.5 는 테두리가 입보다 0.2~0.3초 먼저 켜져 어색(상민 체감, 실측 VAD 시작 −0.39초). 0.25 는 입과 거의 동시 → 0.25 로 확정.
+  # 표시 지연이 켜진 방 모드에서만 효과. 0 = 끔(11/9 동작). 실행 시 --judge-lookahead 로 덮어쓸 수 있다 (12/1).
+  judge_lookahead_s: 0.25
+  # 원시 로짓 기준. 연속 프레임 수는 snapshot 호출 횟수가 아니다.
+  display:
+    on_frames: 3
+    off_frames: 5
+    max_gap_seconds: 0.12
+    stale_seconds: 0.8
+    max_active: 2      # 동시에 켜는 테두리 상한. 셋 이상이 임계를 넘으면 점수 상위 2명만 (11/20 팀 결정). 0 = 제한 없음. 밀린 트랙의 점등 상태·색은 유지
+  colors: ['#3BE8B0', '#FFB347', '#67B7FF', '#EF85FF', '#FFF176', '#FF7F91']
+
+# 화면 합성·인물 분할 UI. 모델은 첫 --show 실행 때 사용자 캐시에 저장한다.
+ui:
+  caption_dot_px: 10  # 동시 발화 자막의 색 점 지름(px), 0이면 숨김
+  key_poll_every: 2   # OpenCV 창 키 펌프(waitKey)를 N프레임마다. macOS 에서 호출당 11ms (experiments.md §7). 창 갱신률은 1/N. 1이면 매 프레임
+  status_caption: false   # 자막이 없을 때 "○○ 발화자가 발화 중입니다" 를 띄우던 상태 문구. 11/6 라이브에서 STT 자막 틈마다 떠서 끔
+  max_people: 6
+  mask_fps: 15
+  model_cache: ~/.cache/glitter
+  model_url: https://media.githubusercontent.com/media/opencv/opencv_zoo/main/models/human_segmentation_pphumanseg/human_segmentation_pphumanseg_2023mar.onnx
+  model_sha256: 552d8a984054e59b5d773d24b9b12022b22046ceb2bbc4c9aaeaceb36a9ddf24
+  model_timeout: 60
+  neon:
+    outline_padding: 8
+    outline_width: 3
+    glow_sigma: 8.0
+    glow_alpha: 0.78
+    line_alpha: 1.0
+  caption:
+    font_size: 24
+    max_width_ratio: 0.76
+    padding_x: 25
+    padding_y: 11
+    gap: 8
+    bottom_margin: 42
+    radius: 15
+    border_width: 3
+    glow_radius: 9
+    background_alpha: 205
+    neutral_color: '#CDD4DE'
+
+# 라벨링 규칙·평가 집계 (docs/evaluation.md §1, docs/evaluation.md §3, 2026-09-21 확정)
+eval:
+  utterance_gap_s: 0.5        # 같은 화자가 이만큼 쉬면 발화 구간 분리. VAD 종료 판정(무음 500ms)과 동일
+  min_speech_s: 0.3           # 이보다 짧은 단발은 발화가 아니라 backchannel 태그. asd.eval_interval 과 동일
+  overlap_min_s: 0.5          # 겹침이 이보다 짧으면 전환 겹침, 동시 발화로 세지 않음. 11/3 부터 표시(pipeline.overlap_min_s)와 같은 값
+  boundary_tolerance_s: 0.2   # 오경보율 계산 시 정답 경계 앞뒤로 세지 않는 유예
+  tail_grace_s: 2.0           # 병기용 오경보율에서 빼는 소등 꼬리(같은 좌석 라벨 끝 뒤 이 초 안). 본 수치는 그대로 (evaluation.md §3 결정 10, 11/18)
+  latency_report: p90         # NFR-03 500ms 판정에 쓰는 통계
+  flicker_max_s: 0.5          # 이보다 짧은 점등 구간을 "깜빡임" 으로 센다 (4.4절 FR-11 보조 지표, 12/1). 소등 규칙을 바꿀 때 오경보와 함께 본다
+
+# 독립 scripts/run_voiceprint_experiment.py 전용. 제품 run_pipeline은 읽지 않는다.
+# 아래 수치는 calibration 전 실험값이다. 실행 기본값은 --voiceprint off.
+voiceprint:
+  model_path: ~/.cache/deeptalk_asd/wespeaker_zh_cnceleb_resnet34.onnx
+  num_threads: 1
+  wait_seconds: 20.0
+  metadata_limit: 4096
+  scan_step_s: 0.2            # 보류 창만 이동 탐색. 제출된 창은 독립 간격을 유지
+  progress_seconds: 5.0
+  core:
+    min_segment_s: 1.5
+    max_segment_s: 6.0
+    min_confirmations: 2       # 초기 후보 뒤 독립된 두 구간을 추가 확인
+    min_total_s: 4.5
+    min_evidence_coverage: 0.90
+    max_evidence_gap_s: 0.12
+    min_asd_score: 0.5
+    min_asd_margin: 0.5
+    active_score: 0.0
+    min_face_iou: 0.3
+    cosine_threshold: 0.75
+    single_candidate_threshold: 0.82
+    min_margin: 0.10
+    new_candidate_max_similarity: 0.45
+    independent_gap_s: 0.2
+    ring_seconds: 30.0
+    max_events: 12000
+    max_profiles: 16
+    queue_size: 2
+    result_queue_size: 64
+    job_ttl_s: 3.0
+    # 독립 겹침 검출기가 없는 실험만 허용. overlap-free 증거가 아니며 결과에 한계를 남긴다.
+    allow_asd_only: true
+    min_rms: 0.003
+    max_clipped_fraction: 0.01
+    clip_level: 0.999
+
+# 두 노트북 중계 (11/6). 비장애인 노트북이 run_pipeline.py --relay 로 띄우고 장애인 노트북은 브라우저로 접속.
+relay:
+  port: 8765
+  https: true           # 브라우저가 http 에서는 카메라를 못 켜서(localhost 제외) 기본 켬. 자체 서명 인증서는 ~/.cache/glitter/relay 에 자동 생성
+  jpeg_quality: 70      # MJPEG 화질. 720p 한 장 약 60~120KB
+  stream_fps: 15        # 송출 상한. 인코딩 스레드가 이 주기로만 최신 프레임을 집는다
+  cam_fps: 10           # 장애인 노트북 카메라를 브라우저가 올리는 주기
+  cam_quality: 0.7      # 그 JPEG 화질(0~1)
+  message_font_px: 44   # 비장애인용 페이지(/hearing) 글자 크기
+  long_poll_s: 20       # /messages 대기 상한(초)
+  # 판정 입력. 11/18 결정: 호스트(장애인 쪽)는 서버만 돌리고, 말하는 쪽 노트북 1대가 '말로 대화해요'(/hearing)로
+  # 들어와 카메라·마이크를 올린다. 3인 테이블도 그 노트북 1대 앞에 같이 앉는다. 호스트 페이지에서는 고르지 않는다.
+  #   remote = 말하는 쪽 노트북이 올리는 카메라·마이크를 맥이 판정 (기본)
+  #   mac    = 이 맥의 카메라·마이크로 직접 판정 (평가·비상용. --input mac 으로도 지정)
+  input: remote
+  input_fps: 25         # 참가자 기기가 올리는 영상 fps. 판정 모델이 25fps 격자
+  input_quality: 0.6    # 그 JPEG 화질(0~1)
+  input_width: 960      # 그 영상 폭(px). 1:1 이라 얼굴이 커서 충분. 1280 은 학교 Wi-Fi 에서 25fps 가 버겁다
+  input_audio_ms: 100   # 소리 청크 길이(ms). 서버가 audio_chunk_ms(30) 단위로 다시 자른다. --tunnel 에서 소리 지연이 쌓이면 200
+  input_inflight: 3     # 영상 업로드 동시 요청 수. 같은 Wi-Fi 는 1 로도 25fps. --tunnel 은 한 장 왕복 60~180ms 라 3 이상 필요 (11/19)

@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Glitter 입장</title>
+<style>
+  :root { --bg:#0b0d10; --fg:#e8ecf1; --muted:#8a94a3; --accent:#3BE8B0; --panel:#151a21; --bad:#ff7f91; }
+  * { box-sizing:border-box; }
+  html,body { margin:0; min-height:100%; background:var(--bg); color:var(--fg); font-family:-apple-system,"Apple SD Gothic Neo","Noto Sans KR",sans-serif; word-break:keep-all; overflow-wrap:anywhere; }
+  body { display:flex; align-items:center; justify-content:center; min-height:100vh; padding:24px 16px; }
+  main { width:100%; max-width:440px; background:var(--panel); border-radius:18px; padding:28px 24px 24px; display:grid; gap:18px; }
+  h1 { margin:0; font-size:22px; font-weight:700; }
+  h1 small { display:block; color:var(--muted); font-size:14px; font-weight:400; margin-top:6px; line-height:1.5; }
+  #room { font-size:16px; color:var(--accent); min-height:24px; line-height:1.5; }
+  .k { color:var(--muted); font-size:14px; }
+  input { width:100%; font:inherit; font-size:32px; letter-spacing:.3em; text-align:center; padding:14px; border-radius:12px; border:2px solid #2a323d; background:#0f1318; color:var(--fg); outline:none; }
+  input:focus { border-color:var(--accent); }
+  /* 역할 카드: 폭이 좁으면 자동으로 한 줄에 하나씩 */
+  .roles { display:grid; grid-template-columns:repeat(auto-fit, minmax(170px, 1fr)); gap:10px; }
+  .roles label { position:relative; display:grid; gap:6px; align-content:start; padding:14px 14px 14px 40px; border-radius:12px; border:2px solid #2a323d; cursor:pointer; font-size:17px; font-weight:700; line-height:1.3; }
+  .roles label::before { content:''; position:absolute; left:14px; top:17px; width:16px; height:16px; border-radius:50%; border:2px solid #4a5563; }
+  .roles label.on { border-color:var(--accent); background:rgba(59,232,176,.08); }
+  .roles label.on::before { border-color:var(--accent); background:var(--accent); box-shadow:inset 0 0 0 3px var(--panel); }
+  .roles small { color:var(--muted); font-size:13px; font-weight:400; line-height:1.5; }
+  .roles small b { color:var(--fg); font-weight:600; }
+  .roles input[type=radio] { display:none; }
+  button { width:100%; min-height:54px; font:inherit; font-size:20px; padding:14px; border-radius:12px; border:0; background:var(--accent); color:#06231a; font-weight:700; cursor:pointer; white-space:nowrap; }
+  button:disabled { opacity:.5; cursor:default; }
+  #err { color:var(--bad); font-size:14px; min-height:18px; line-height:1.5; }
+  #hint { color:var(--muted); font-size:13px; line-height:1.5; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Glitter 입장<small>방을 연 사람이 알려준 PIN을 넣고, 나에게 맞는 쪽을 고르세요.</small></h1>
+  <div id="room">방 확인 중…</div>
+  <form id="form" autocomplete="off">
+    <input id="pin" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="8" placeholder="PIN" autofocus>
+  </form>
+  <div class="k">나는 어느 쪽인가요?</div>
+  <div class="roles">
+    <label class="on"><input type="radio" name="role" value="/" checked>글로 대화해요<small>상대가 말하면 그 사람 테두리가 빛나고 자막이 떠요. 나는 키보드로 써서 답해요.</small></label>
+    <label><input type="radio" name="role" value="/hearing">말로 대화해요<small>내가 말하면 상대에게 자막으로 전달돼요. 상대가 쓴 글은 내 화면에 크게 보여요. 말하는 쪽은 <b>노트북 1대</b>만 이걸로 들어와요. 여러 명이면 그 앞에 같이 앉아요.</small></label>
+  </div>
+  <button id="go" form="form" type="submit">입장하기</button>
+  <div id="err"></div>
+  <div id="hint">처음 열 때 "안전하지 않음" 경고가 뜨면 한 번만 통과하세요. 크롬: 고급 → 이동 / 사파리: 세부사항 보기 → 방문. 방을 연 컴퓨터와 같은 Wi-Fi(또는 핫스팟)에 있어야 해요.</div>
+</main>
+<script>
+const room = document.getElementById('room'), err = document.getElementById('err');
+const pin = document.getElementById('pin'), go = document.getElementById('go');
+const params = new URLSearchParams(location.search);
+document.querySelectorAll('.roles label').forEach(l => l.addEventListener('click', () => {
+  document.querySelectorAll('.roles label').forEach(x => x.classList.remove('on')); l.classList.add('on');
+}));
+if (params.get('next') === '/hearing') { document.querySelector('input[value="/hearing"]').click(); }
+async function poll() {
+  try {
+    const r = await fetch('/room', {cache:'no-store'}); const st = await r.json();
+    if (st.state === 'live') { room.textContent = st.name ? `방: ${st.name}` : '방이 열려 있어요'; go.disabled = false; }
+    else if (st.state === 'ended') { room.textContent = '방이 닫혔어요.'; go.disabled = true; }
+    else { room.textContent = '아직 방이 열리지 않았어요. 열리면 바로 들어갈 수 있어요.'; go.disabled = true; }
+  } catch (e) { room.textContent = '서버에 연결할 수 없어요.'; }
+  setTimeout(poll, 2000);
+}
+poll();
+document.getElementById('form').addEventListener('submit', async ev => {
+  ev.preventDefault(); err.textContent = ''; go.disabled = true;
+  const role = document.querySelector('input[name=role]:checked').value;
+  try {
+    const r = await fetch('/join', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({pin: pin.value.trim()})});
+    const body = await r.json().catch(() => ({}));
+    if (r.ok) { location.href = role; return; }
+    err.textContent = body.error || `입장 실패 (${r.status})`;
+  } catch (e) { err.textContent = '연결 실패. 같은 Wi-Fi인지, 주소가 https:// 로 시작하는지 확인하세요.'; }
+  go.disabled = false;
+});
+</script>
+</body>
+</html>

@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Glitter · 글로 대화</title>
+<style>
+  :root { --bg:#0b0d10; --fg:#e8ecf1; --muted:#8a94a3; --accent:#3BE8B0; --panel:#151a21; }
+  * { box-sizing:border-box; }
+  html,body { margin:0; height:100%; background:var(--bg); color:var(--fg); font-family:-apple-system,"Apple SD Gothic Neo","Noto Sans KR",sans-serif; }
+  body { display:grid; grid-template-rows:1fr auto; height:100vh; }
+  #video { position:relative; display:flex; align-items:center; justify-content:center; min-height:0; background:#000; }
+  #video img { width:100%; height:100%; object-fit:contain; }
+  /* 내 카메라(상대에게 보이는 모습) — 우측 상단 작게, 거울처럼 */
+  #pip { position:absolute; top:14px; right:14px; width:22%; min-width:160px; aspect-ratio:16/9; background:#000; border:2px solid rgba(255,255,255,.35); border-radius:10px; overflow:hidden; box-shadow:0 4px 18px rgba(0,0,0,.5); }
+  #pip video { width:100%; height:100%; object-fit:cover; transform:scaleX(-1); }
+  #pip span { position:absolute; left:8px; bottom:6px; font-size:12px; color:#fff; text-shadow:0 1px 3px #000; }
+  #pip.off { display:flex; align-items:center; justify-content:center; color:var(--muted); font-size:13px; text-align:center; padding:8px; }
+  #panel { background:var(--panel); padding:12px 16px 14px; display:grid; gap:10px; }
+  #sent { max-height:20vh; overflow-y:auto; display:flex; flex-direction:column; gap:6px; }
+  .msg { display:flex; gap:10px; align-items:baseline; font-size:20px; }
+  .msg time { color:var(--muted); font-size:14px; min-width:52px; font-variant-numeric:tabular-nums; }
+  .msg.pending { opacity:.5; }
+  form { display:flex; gap:10px; }
+  input { flex:1; font:inherit; font-size:24px; padding:12px 14px; border-radius:12px; border:2px solid #2a323d; background:#0f1318; color:var(--fg); outline:none; }
+  input:focus { border-color:var(--accent); }
+  button { font:inherit; font-size:20px; padding:0 22px; border-radius:12px; border:0; background:var(--accent); color:#06231a; font-weight:700; cursor:pointer; }
+  #hint, #status { color:var(--muted); font-size:13px; }
+  #leave { font-size:13px; padding:4px 12px; border-radius:999px; background:rgba(255,255,255,.06); color:var(--muted); border:1px solid #2a323d; font-weight:400; }
+  #leave:hover { color:var(--fg); }
+</style>
+</head>
+<body>
+  <div id="video">
+    <img id="stream" alt="Glitter 화면">
+    <div id="pip"><video id="me" autoplay muted playsinline></video><span>내 모습 (상대 화면)</span></div>
+  </div>
+  <div id="panel">
+    <div id="sent"></div>
+    <form id="form" autocomplete="off">
+      <input id="text" type="text" placeholder="하고 싶은 말을 입력하고 Enter" autofocus>
+      <button type="submit">보내기</button>
+    </form>
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:12px"><span id="hint">쓰는 중인 글도 상대 화면에 바로 보여요. Enter 를 누르면 확정.</span><span style="display:flex;gap:12px;align-items:center"><span id="status">연결 중…</span><button id="leave" type="button">나가기</button></span></div>
+  </div>
+<script>
+const CAM_FPS = __CAM_FPS__, CAM_QUALITY = __CAM_QUALITY__;
+const form = document.getElementById('form');
+const input = document.getElementById('text');
+const sent = document.getElementById('sent');
+const status = document.getElementById('status');
+const fmt = s => { s = Math.round(s); return String(Math.floor(s/60)).padStart(2,'0') + ':' + String(s%60).padStart(2,'0'); };
+function addRow(item, pending) {
+  const row = document.createElement('div');
+  row.className = 'msg' + (pending ? ' pending' : '');
+  row.innerHTML = '<time></time><span></span>';
+  row.querySelector('time').textContent = item.t != null ? fmt(item.t) : '…';
+  row.querySelector('span').textContent = item.text;
+  sent.appendChild(row);
+  sent.scrollTop = sent.scrollHeight;
+  return row;
+}
+form.addEventListener('submit', async ev => {
+  ev.preventDefault();
+  const text = input.value.trim();
+  if (!text) return;
+  input.value = '';
+  lastDraft = '';
+  fetch('/typing', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({text: ''})}).catch(() => {});
+  const row = addRow({text}, true);
+  try {
+    const r = await fetch('/say', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({text})});
+    if (!r.ok) throw new Error(r.status);
+    const item = await r.json();
+    row.classList.remove('pending');
+    row.querySelector('time').textContent = fmt(item.t);
+    status.textContent = '전송됨';
+  } catch (e) {
+    row.querySelector('time').textContent = '실패';
+    status.textContent = '전송 실패: ' + e;
+  }
+  input.focus();
+});
+// 입력 중 초안을 상대 화면에 흘린다 (150ms 마다, 바뀐 경우만)
+let lastDraft = '';
+setInterval(() => {
+  const draft = input.value;
+  if (draft === lastDraft) return;
+  lastDraft = draft;
+  fetch('/typing', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({text: draft})}).catch(() => {});
+}, 150);
+// Glitter 스트림. 주소에 매번 다른 값을 붙인다 — Safari 는 같은 주소의 MJPEG 를 같은 탭에서 다시 열면(나가기 → 재입장)
+// 이전 응답을 재사용해 검은 화면 + "연결 중…"으로 멈춘다 (12/4). 끊기면 1초 뒤 다시 붙고, 페이지를 떠날 때는 연결을 끊는다.
+const img = document.getElementById('stream');
+let leaving = false;
+const connectStream = () => { if (!leaving) img.src = '/stream?t=' + Date.now(); };
+img.addEventListener('error', () => setTimeout(connectStream, 1000));
+img.addEventListener('load', () => { status.textContent = '연결됨'; });
+connectStream();
+window.addEventListener('pagehide', () => { leaving = true; img.src = ''; });
+// 내 카메라 → 작은 창에 보여주고, 같은 프레임을 서버로 올린다 (상대 화면의 메인)
+const pip = document.getElementById('pip');
+const me = document.getElementById('me');
+let myStream = null, camTimer = null;      // 나가기 때 끄려고 잡아 둔다
+async function startCamera() {
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    pip.className = 'off'; pip.textContent = location.protocol === 'https:' ? '이 브라우저는 카메라를 지원하지 않습니다' : '카메라는 https 주소에서만 켜집니다';
+    return;
+  }
+  let stream;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({video: {width: {ideal: 1280}, height: {ideal: 720}, facingMode: 'user'}, audio: false});
+  } catch (e) {
+    pip.className = 'off'; pip.textContent = '카메라 권한이 필요합니다 (주소창 왼쪽 자물쇠 → 카메라 허용)';
+    return;
+  }
+  myStream = stream;
+  me.srcObject = stream;
+  await new Promise(r => me.onloadedmetadata = r);
+  const canvas = document.createElement('canvas');
+  canvas.width = me.videoWidth || 1280; canvas.height = me.videoHeight || 720;
+  const ctx = canvas.getContext('2d');
+  let busy = false;
+  camTimer = setInterval(() => {
+    if (busy || me.readyState < 2) return;
+    busy = true;
+    ctx.drawImage(me, 0, 0, canvas.width, canvas.height);
+    canvas.toBlob(async blob => {
+      try { if (blob) await fetch('/camera', {method:'POST', headers:{'Content-Type':'image/jpeg'}, body: blob}); }
+      catch (e) {}
+      busy = false;
+    }, 'image/jpeg', CAM_QUALITY);
+  }, 1000 / CAM_FPS);
+}
+startCamera();
+// 나가기: 카메라를 끄고 쿠키를 지운 뒤 입장 페이지로. 다시 들어오려면 PIN 을 다시 넣는다
+document.getElementById('leave').addEventListener('click', async () => {
+  if (!confirm('방에서 나갈까요? 내 카메라가 꺼집니다.')) return;
+  leaving = true; img.src = '';            // 스트림 연결을 먼저 끊는다 (Safari 가 붙잡고 있지 않게)
+  if (camTimer) clearInterval(camTimer);
+  try { if (myStream) myStream.getTracks().forEach(t => t.stop()); } catch (e) {}
+  me.srcObject = null;
+  try { await fetch('/leave', {method: 'POST'}); } catch (e) {}
+  location.href = '/join';
+});
+document.addEventListener('click', ev => { if (ev.target.tagName !== 'BUTTON') input.focus(); });
+</script>
+</body>
+</html>

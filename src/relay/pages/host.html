@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Glitter 방 열기</title>
+<style>
+  :root { --bg:#0b0d10; --fg:#e8ecf1; --muted:#8a94a3; --accent:#3BE8B0; --panel:#151a21; --bad:#ff7f91; }
+  * { box-sizing:border-box; }
+  html,body { margin:0; min-height:100%; background:var(--bg); color:var(--fg); font-family:-apple-system,"Apple SD Gothic Neo","Noto Sans KR",sans-serif; word-break:keep-all; overflow-wrap:anywhere; }
+  body { display:flex; align-items:center; justify-content:center; min-height:100vh; padding:24px 16px; }
+  main { width:100%; max-width:760px; background:var(--panel); border-radius:18px; padding:28px; display:grid; gap:18px; }
+  h1 { margin:0; font-size:24px; }
+  h1 small { display:block; color:var(--muted); font-size:14px; font-weight:400; margin-top:6px; line-height:1.5; }
+  label { display:grid; gap:6px; font-size:14px; color:var(--muted); }
+  input { font:inherit; font-size:22px; padding:12px 14px; border-radius:12px; border:2px solid #2a323d; background:#0f1318; color:var(--fg); outline:none; min-width:0; }
+  input:focus { border-color:var(--accent); }
+  .row { display:grid; grid-template-columns:2fr 1fr; gap:12px; }
+  button { font:inherit; font-size:20px; min-height:54px; padding:14px 22px; border-radius:12px; border:0; background:var(--accent); color:#06231a; font-weight:700; cursor:pointer; white-space:nowrap; flex:none; }
+  button.end { background:#2a323d; color:var(--fg); }
+  button:disabled { opacity:.5; cursor:default; }
+  .act { margin-top:14px; display:flex; flex-wrap:wrap; gap:12px 16px; align-items:center; }
+  /* 순서 안내: 방 열기 → 상대 입장 → 시작 */
+  .steps { margin:14px 0 0; padding:0; list-style:none; display:grid; gap:8px; }
+  .steps li { display:flex; gap:12px; align-items:flex-start; font-size:15px; line-height:1.5; }
+  .steps li b { flex:none; width:26px; height:26px; border-radius:50%; background:#1f2630; color:var(--accent); font-size:14px; display:flex; align-items:center; justify-content:center; margin-top:1px; }
+  .steps li span { color:var(--muted); }
+  .steps li span strong { color:var(--fg); font-weight:600; }
+  #live { display:none; grid-template-columns:260px 1fr; gap:24px; align-items:start; }
+  #qr { width:260px; max-width:100%; aspect-ratio:1; background:#fff; border-radius:12px; padding:10px; }
+  #qr svg { width:100%; height:100%; }
+  .big { font-size:44px; font-weight:800; letter-spacing:.2em; color:var(--accent); }
+  .k { color:var(--muted); font-size:13px; }
+  ul { margin:4px 0 0; padding-left:18px; font-size:15px; line-height:1.7; word-break:break-all; }
+  #err { color:var(--bad); font-size:14px; min-height:18px; }
+  #stats { color:var(--muted); font-size:14px; line-height:1.6; white-space:pre-line; }
+  #stats em { font-style:normal; color:var(--accent); }
+  .hint { color:var(--muted); font-size:13px; line-height:1.6; flex:1 1 240px; }
+  @media (max-width:560px) {
+    main { padding:22px 18px; }
+    .row { grid-template-columns:1fr; }
+    #live { grid-template-columns:1fr; }
+    .big { font-size:36px; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <h1>Glitter 방 열기<small>이 컴퓨터가 누가 말하는지 찾아서 테두리와 자막을 만들어요. 다른 사람은 폰·노트북에서 PIN을 넣고 들어와요.</small></h1>
+  <form id="lobby" autocomplete="off">
+    <div class="row">
+      <label>방 이름<input id="name" type="text" maxlength="40" value="Glitter 토론"></label>
+      <label>PIN (숫자 4~8자리)<input id="pin" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="8"></label>
+    </div>
+    <ol class="steps" id="steps">
+      <li><b>1</b><span><strong>방 열기</strong>를 누르면 PIN과 QR이 떠요. 카메라는 아직 안 켜져요.</span></li>
+      <li><b>2</b><span>말하는 쪽은 <strong>노트북 1대</strong>로 들어와 <strong>'말로 대화해요'</strong>를 고르고 카메라·마이크를 허용해요. 여러 명이면 그 노트북 앞에 같이 앉아요.</span></li>
+      <li><b>3</b><span>그 노트북 카메라가 들어오면 바로 시작돼요. 글로 대화하는 사람은 아무 기기에서나 <strong>'글로 대화해요'</strong>로 들어와요.</span></li>
+    </ol>
+    <div class="act">
+      <button id="start" type="submit">방 열기</button>
+      <span class="hint" id="starthint"></span>
+    </div>
+  </form>
+  <section id="live">
+    <div><div id="qr"></div><div class="k" style="margin-top:8px;text-align:center">폰 카메라로 찍으면 입장 페이지가 열려요</div></div>
+    <div style="display:grid;gap:14px">
+      <div><div class="k">방</div><div id="rname" style="font-size:22px"></div></div>
+      <div><div class="k">PIN</div><div id="rpin" class="big"></div></div>
+      <div><div class="k" id="urlsk">입장 주소 (같은 Wi-Fi에서)</div><ul id="urls"></ul></div>
+      <div id="stats"></div>
+      <div class="act" style="margin-top:0"><button id="end" class="end" type="button">방 닫기</button><span class="hint">닫으면 결과를 저장하고 프로그램이 끝나요.</span></div>
+    </div>
+  </section>
+  <div id="err"></div>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+let state = null;
+// 판정 입력은 실행 옵션(--input, config relay.input)이 정한다. 기본 remote = 말하는 쪽 노트북이 올리는 카메라·마이크.
+// mac 은 평가·비상용(이 컴퓨터 카메라로 직접 판정). 호스트 페이지에서는 고르지 않는다 (2026-11-18 결정).
+const MODE = '__INPUT_MODE__';
+if (MODE === 'mac') {
+  $('steps').innerHTML = '<li><b>!</b><span>이 컴퓨터 카메라·마이크로 직접 판정하는 모드예요 (--input mac). <strong>방 열기</strong>를 누르면 카메라가 켜지고 바로 시작돼요. 말하는 사람들이 이 컴퓨터 카메라 앞에 앉아야 해요.</span></li>';
+  $('starthint').textContent = '누르면 이 컴퓨터 카메라·마이크가 켜져요.';
+} else {
+  $('starthint').textContent = '누르면 PIN과 QR이 떠요. 카메라는 말하는 쪽 노트북이 들어온 뒤 켜져요.';
+}
+async function refresh() {
+  try {
+    const r = await fetch('/host/status', {cache:'no-store'}); const st = await r.json(); state = st;
+    if (!$('pin').value && st.suggested_pin) $('pin').value = st.suggested_pin;
+    const live = st.state !== 'lobby';
+    $('lobby').style.display = live ? 'none' : '';
+    $('live').style.display = live ? 'grid' : 'none';
+    if (live) {
+      $('rname').textContent = st.name; $('rpin').textContent = st.pin || '';
+      $('urls').innerHTML = (st.urls || []).map(u => `<li>${u}</li>`).join('');
+      if (st.public_url) {
+        $('urlsk').textContent = st.tunnel_alive === false
+          ? '입장 주소 — 인터넷 주소(첫 줄)가 끊겼어요. 같은 Wi-Fi 주소만 돼요'
+          : '입장 주소 (첫 줄은 인터넷 어디서나, 나머지는 같은 Wi-Fi에서)';
+      }
+      let inputLine;
+      if (st.input === 'remote') {
+        const s = st.input_stats || {};
+        inputLine = s.audio_age_s == null
+          ? '말하는 쪽 노트북을 기다리는 중 — \'말로 대화해요\'로 들어와 카메라·마이크를 허용하면 시작돼요.'
+          : `말하는 쪽 노트북 연결됨 — 영상 ${s.video_fps}fps · 소리 ${s.audio_age_s}초 전 수신` + (s.audio_dropped ? ` · 버린 청크 ${s.audio_dropped}` : '');
+      } else {
+        inputLine = '이 컴퓨터 카메라·마이크로 판정 중 (--input mac)';
+      }
+      $('stats').textContent = st.state === 'ended' ? '닫힘 — 터미널에서 프로그램이 마무리돼요.'
+        : `${inputLine}\n접속 ${st.viewers}명 · 받은 글 ${st.messages}개 · 경과 ${Math.round(st.uptime_s)}초`;
+      $('end').disabled = st.state === 'ended';
+      if (!$('qr').dataset.loaded) { const q = await fetch('/host/qr.svg'); $('qr').innerHTML = await q.text(); $('qr').dataset.loaded = '1'; }
+    }
+  } catch (e) { $('err').textContent = '서버 상태를 읽을 수 없어요. 프로그램이 꺼졌을 수 있어요.'; }
+  setTimeout(refresh, 2000);
+}
+refresh();
+$('lobby').addEventListener('submit', async ev => {
+  ev.preventDefault(); $('err').textContent = ''; $('start').disabled = true;
+  const r = await fetch('/host/start', {method:'POST', headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({name: $('name').value, pin: $('pin').value.trim()})});
+  const body = await r.json().catch(() => ({}));
+  if (!r.ok) { $('err').textContent = body.error || `실패 (${r.status})`; $('start').disabled = false; return; }
+  refresh();
+});
+$('end').addEventListener('click', async () => {
+  if (!confirm('방을 닫을까요? 프로그램이 끝나요.')) return;
+  await fetch('/host/end', {method:'POST', headers:{'Content-Type':'application/json'}, body:'{}'});
+  refresh();
+});
+</script>
+</body>
+</html>
