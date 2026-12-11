@@ -1,4 +1,4 @@
-"""eval_session.py — 변환기·오경보율·지연·mAP 배선을 합성 데이터로 검증한다 (docs/evaluation.md §3 결정 1·2)."""
+"""eval_session.py — 변환기·오경보율·지연·mAP 배선을 합성 데이터로 검증한다."""
 import csv
 import json
 import sys

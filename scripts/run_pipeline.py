@@ -2,7 +2,7 @@
 """카메라 + 공유 마이크 → ASD/CLOVA → 화자 표시 안정화·자막 매칭과 선택적 UI."""
 import os
 # gRPC 기본 DNS 리졸버(c-ares)는 macOS 의 IPv6 전용망 변환(NAT64/CLAT, 아이폰 핫스팟)을 건너뛰어 CLOVA 연결이 UNAVAILABLE 로 실패한다.
-# 시스템 리졸버를 쓰게 한다. grpc 를 import 하기 전에 있어야 효과가 있다 (11/6, docs/setup_notes.md).
+# 시스템 리졸버를 쓰게 한다. grpc 를 import 하기 전에 있어야 효과가 있다 (11/6).
 os.environ.setdefault('GRPC_DNS_RESOLVER', 'native')
 import argparse
 import json
@@ -46,7 +46,7 @@ def extract_audio(source):
 
 def poll_key(frame_idx, every):
     """OpenCV 창의 키 펌프. macOS 에서 waitKey/pollKey 는 호출마다 Cocoa 이벤트 루프를 돌려 약 11ms 를 쓴다
-    (docs/experiments.md §7). every 프레임마다 한 번만 돌리면 비용이 1/every 로 주는 대신 창 갱신률도 1/every.
+    every 프레임마다 한 번만 돌리면 비용이 1/every 로 주는 대신 창 갱신률도 1/every.
     펌프를 건너뛴 프레임은 '키 없음'(255) 을 돌려준다."""
     if frame_idx % every:
         return 255
@@ -137,7 +137,7 @@ def wait_remote_audio(relay, stop):
 
 def write_run_snapshot(outdir, tag, config, args, mode):
     """실행 시점 설정을 `{tag}_run.json` 으로 남긴다. eval_session.py 가 평가 시점 config 대신 이것을 읽어
-    on/off_thr 같은 판정값을 결과에 기록한다 (evaluation.md §3 결정 7, 11/18). 프레임 루프 밖에서 한 번만 쓴다."""
+    on/off_thr 같은 판정값을 결과에 기록한다 (11/18). 프레임 루프 밖에서 한 번만 쓴다."""
     import datetime as _dt
     import subprocess as _sp
     try:
@@ -200,7 +200,7 @@ def run_file(source, args, config):
             target = int(media_time * 16000) * 2
             pending = []
             # 프레임 시각을 넘지 않는 온전한 청크만 넣는다. 프레임 경계에서 잘라 55샘플 조각이 생기면
-            # Silero VAD 상태기가 깨져 발화를 못 잡는다 (11/3, docs/experiments.md §8-3). 나머지는 다음 프레임으로.
+            # Silero VAD 상태기가 깨져 발화를 못 잡는다 (11/3). 나머지는 다음 프레임으로.
             while audio_cursor + chunk_bytes <= target and audio_cursor + chunk_bytes <= len(audio):
                 end = audio_cursor + chunk_bytes
                 chunk = audio[audio_cursor:end]
@@ -325,7 +325,7 @@ def main():
                         help='화면을 이만큼(초) 늦게 내보내 테두리·자막을 발화 시점에 맞춤. 생략 시 방 모드(--relay)는 config pipeline.display_delay_s(1.0), 그 외는 0. 파일 모드에는 적용 안 함')
     parser.add_argument('--judge-lookahead', type=float, default=None,
                         help='표시 지연 D 중 이만큼(초)을 화자 판정 앞당김 Δ 로 씀: 화면은 T 프레임, 테두리는 T+Δ 시각의 판정. '
-                             '생략 시 config pipeline.judge_lookahead_s(0.25). 0 이면 끔(11/9 동작). 표시 지연이 0 이면 적용 안 함 (12/1, experiments.md §17)')
+                             '생략 시 config pipeline.judge_lookahead_s(0.25). 0 이면 끔(11/9 동작). 표시 지연이 0 이면 적용 안 함 (12/1)')
     args = parser.parse_args()
     if args.duration is not None and (not math.isfinite(args.duration) or args.duration <= 0):
         parser.error('duration은 양수여야 합니다.')
@@ -541,7 +541,7 @@ def main():
                     fanout.disable_stt(exc)
             if captions:
                 # 자막 도착 시각(세션 시계) — 자막 지연 측정(scripts/eval/caption_latency.py) 전용 필드.
-                # 파이프라인·표시 지연은 t_start/t_end/text 만 읽으므로 동작·수치에 영향 없음 (experiments.md §16-3).
+                # 파이프라인·표시 지연은 t_start/t_end/text 만 읽으므로 동작·수치에 영향 없음.
                 received = round(time.perf_counter() - origin, 3)
                 for caption in captions:
                     caption.setdefault('t_received', received)

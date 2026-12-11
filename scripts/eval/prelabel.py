@@ -6,7 +6,7 @@ prelabel.py — Audacity 에서 구간을 "찍는" 대신 "검토" 만 하도록
 
 원리
   - Silero VAD(ONNX, DeepTalk-ASD 가 쓰는 것과 같은 모델) 로 말소리 구간을 찾는다.
-    0.5초 무음이면 구간 분리, 0.3초 미만은 backchannel (evaluation.md §1 결정 1·2 와 같은 값).
+    0.5초 무음이면 구간 분리, 0.3초 미만은 backchannel (라벨링 규칙과 같은 값).
   - 예측 CSV 로 좌석을 자동 생성(eval_session.auto_seats)하고, 구간마다 "켜진 프레임이 가장 많은 좌석" 을 화자로 미리 적는다.
   - 둘 이상이 각각 충분히 켜졌으면 두 행으로 적는다 (동시 발화 후보). 사람이 경계를 나눈다.
   - 아무도 안 켜졌으면 `?` 를 적는다. eval_session 은 `?` 를 거부하므로 사람이 반드시 고치게 된다.
@@ -17,7 +17,7 @@ prelabel.py — Audacity 에서 구간을 "찍는" 대신 "검토" 만 하도록
   - 웃음·기침은 VAD 가 말소리로 잡을 수 있다. 들으면서 `/laugh`, `B/cough` 처럼 바꾼다.
   - VAD 경계는 사람 귀보다 조금 늦게 켜지고 늦게 꺼지는 경향이 있다. 파형을 보고 0.1초 단위로 다듬는다.
 
-입력 wav 는 라벨링 절차(evaluation.md §1-4)의 `ffmpeg -i x.mp4 -vn -ac 1 -ar 16000 x.wav` 로 만든 16kHz 모노여야 한다.
+입력 wav 는 `ffmpeg -i x.mp4 -vn -ac 1 -ar 16000 x.wav` 로 만든 16kHz 모노여야 한다.
 """
 import argparse
 import sys
@@ -148,7 +148,7 @@ def build_rows(guessed):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument('--wav', required=True, help='16kHz 모노 wav (evaluation.md §1-4 의 ffmpeg 명령으로 추출)')
+    ap.add_argument('--wav', required=True, help='16kHz 모노 wav (ffmpeg -i x.mp4 -vn -ac 1 -ar 16000 x.wav)')
     ap.add_argument('--pred', required=True, help='같은 영상의 예측 CSV (run_pipeline.py 파일 모드 출력)')
     ap.add_argument('--out', default=None, help='Audacity 라벨 파일 (기본 data/labels/<wav이름>.pre.txt)')
     ap.add_argument('--width', type=int, default=None, help='프레임 폭 px (기본: wav 옆 mp4 에서 읽음, 없으면 config live.camera_width)')

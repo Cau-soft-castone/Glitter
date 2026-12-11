@@ -8,11 +8,11 @@ eval_session.py — 자체 촬영 영상 한 편의 예측 CSV 와 구간 라벨
       --seats  data/labels/20261027_3p_t2_seats.csv        # 또는 --seats auto
   # → scripts/results/20261027_3p_t2_eval.json
 
-정의는 docs/evaluation.md §3 결정 1·2·6·7, 입력 포맷은 docs/evaluation.md §2 결정 1~4 를 따른다.
+라벨은 4열 CSV(`t_start,t_end,speaker,note`), 좌석은 `seat,x1,y1,x2,y2`(화면 비율 0~1) 형식이다.
   - 변환기: 구간 라벨(좌석 A~F) + 좌석 박스 → 예측 박스마다 좌석을 붙이고 프레임별 정답을 만든다 (AVA 형식).
   - mAP:    공식 ActivityNet 스크립트(scripts/eval/third_party) 에 정답·예측을 넘긴다. 점수는 confidence.
   - 오경보율: 켜진 (프레임, 좌석) 쌍 중 정답상 발화 중이 아닌 쌍의 비율. 라벨 경계 ±tolerance 는 세지 않는다.
-    병기: 소등 꼬리(같은 좌석 라벨 끝 뒤 eval.tail_grace_s 초) 를 경계 유예처럼 뺀 `false_alarm_excl_tail` (evaluation.md §3 결정 10, 11/18).
+    병기: 소등 꼬리(같은 좌석 라벨 끝 뒤 eval.tail_grace_s 초) 를 경계 유예처럼 뺀 `false_alarm_excl_tail` (11/18).
   - 표시 지연: 라벨 시작 → 그 좌석이 처음 켜진 프레임. 직전 발화에서 켜진 채 이어진 것은 제외, 끝까지 안 켜지면 미검출.
   - 미검출률: 좌석별로 얼굴 박스가 없는 프레임 비율 (mAP 가 못 잡는 검출 실패).
 수치(경계 유예·hold 등)는 config.yaml eval/asd 절에서 읽는다. 코드에 상수를 박지 않는다.
@@ -140,7 +140,7 @@ def read_seats(path):
 
 
 def auto_seats(pred_rows, width, height, first_frames=100, scale=2.0):
-    """예측 CSV 첫 N 프레임의 트랙별 평균 박스 → 왼쪽부터 A, B, C… (evaluation.md §2 결정 3)."""
+    """예측 CSV 첫 N 프레임의 트랙별 평균 박스 → 왼쪽부터 A, B, C…."""
     first = min(r['frame_idx'] for r in pred_rows)
     acc = defaultdict(list)
     for r in pred_rows:
@@ -237,10 +237,10 @@ def in_tail(intervals, t, grace):
 
 
 def false_alarm(rows, speech, tol, tail_grace=0.0):
-    """결정 1. 켜진 (프레임, 좌석) 쌍 중 정답상 발화 아님 비율. 경계 ±tol 제외. 원인별 분해 포함.
+    """오경보율. 켜진 (프레임, 좌석) 쌍 중 정답상 발화 아님 비율. 경계 ±tol 제외. 원인별 분해 포함.
 
-    결정 10 (11/18): 본 수치는 정의대로 두고, 같은 좌석 라벨 끝 뒤 tail_grace 초 안의 오표시(소등 꼬리)를
-    경계 유예처럼 분자·분모에서 함께 뺀 `false_alarm_excl_tail` 을 병기한다. 꼬리는 4.4절 "깜빡이지 않는다" 를
+    11/18 보강: 본 수치는 정의대로 두고, 같은 좌석 라벨 끝 뒤 tail_grace 초 안의 오표시(소등 꼬리)를
+    경계 유예처럼 분자·분모에서 함께 뺀 `false_alarm_excl_tail` 을 병기한다. 꼬리는 표시 원칙 "깜빡이지 않는다" 를
     위해 둔 유지 시간(VAD 무음 0.5초 + stale 0.8초)이라 엉뚱한 사람 표시와 성격이 다르다.
     """
     on_total = on_false = 0
@@ -319,9 +319,9 @@ def on_segments(rows):
 
 
 def latency(rows, speech, hold):
-    """결정 2. 발화마다 라벨 시작 → 첫 점등. 라벨 시작 전 hold 안에 이미 켜져 있으면 둘로 나눈다 (12/3 보강):
+    """표시 지연. 발화마다 라벨 시작 → 첫 점등. 라벨 시작 전 hold 안에 이미 켜져 있으면 둘로 나눈다 (12/3 보강):
     그 점등 구간이 직전 발화 중에 시작했으면 carried(이어짐, 통계 제외), 직전 발화가 끝난 뒤 침묵에서 시작했으면
-    lead(선점등) 로 음수 지연(구간 시작 − 라벨 시작)을 따로 기록한다. 판정 앞당김(§17-5)은 점등을 라벨보다 먼저 만들어
+    lead(선점등) 로 음수 지연(구간 시작 − 라벨 시작)을 따로 기록한다. 판정 앞당김은 점등을 라벨보다 먼저 만들어
     예전 규칙으로는 전부 carried 로 빠져 지연 통계가 비었다. 끝까지 없으면 miss."""
     segs = on_segments(rows)
     values, leads, per_utt = [], [], []
@@ -386,8 +386,8 @@ def detection(rows, seats):
 
 
 def flicker_stats(rows, max_s):
-    """깜빡임 보조 지표 (4.4절 "깜빡이지 않는다", FR-11). 좌석별 연속 점등 구간을 모아 길이가 max_s 미만인 구간 수를 센다.
-    소등 규칙(off_thr·hold)을 공격적으로 바꾸면 오경보는 내려가고 이 수는 올라가므로 둘을 같이 본다 (experiments.md §17)."""
+    """깜빡임 보조 지표 (표시 원칙 "깜빡이지 않는다", FR-11). 좌석별 연속 점등 구간을 모아 길이가 max_s 미만인 구간 수를 센다.
+    소등 규칙(off_thr·hold)을 공격적으로 바꾸면 오경보는 내려가고 이 수는 올라가므로 둘을 같이 본다."""
     by_seat = defaultdict(list)
     for r in rows:
         by_seat[r['seat']].append(r)
@@ -456,7 +456,7 @@ def sidecar(pred_path, suffix):
 
 
 def read_run_snapshot(pred_path):
-    """`run_pipeline.py` 가 실행 시점에 남긴 `{tag}_run.json` (결정 7). 없으면 None."""
+    """`run_pipeline.py` 가 실행 시점에 남긴 `{tag}_run.json`. 없으면 None."""
     path = sidecar(pred_path, '_run.json')
     if path is None:
         return None, None
@@ -501,7 +501,7 @@ def evaluate(pred_path, labels_path, seats_arg, config, *, width, height, label_
              out_json=None, ava_dir=None, write_converted_labels=True):
     pred_path, labels_path = Path(pred_path), Path(labels_path)
     cfg_eval = config['eval']
-    # 판정값(on/off_thr, hold …)은 평가 시점 config 가 아니라 실행 시점 스냅샷을 우선한다 (결정 7, 11/18)
+    # 판정값(on/off_thr, hold …)은 평가 시점 config 가 아니라 실행 시점 스냅샷을 우선한다 (11/18)
     run_snap, run_snap_path = read_run_snapshot(pred_path)
     if run_snap and isinstance(run_snap.get('config', {}).get('asd'), dict):
         cfg_asd = run_snap['config']['asd']
@@ -601,13 +601,13 @@ def summarize(result):
         f"  오경보율       {f(m['false_alarm'], '.1%')}  (켜진 쌍 {m['on_pairs']}, 오표시 {m['false_pairs']}: "
         f"타인 발화 중 {m['false_while_other_speaking']} / 침묵 {m['false_while_silence']})   목표 10%",
         f"  ├ 소등 꼬리 제외  {f(m.get('false_alarm_excl_tail'), '.1%')}  (라벨 끝 뒤 {m.get('tail_grace_s', 0):.1f}초 안 {m.get('false_tail', 0)}쌍 제외 → "
-        f"켜진 쌍 {m.get('on_pairs_excl_tail')}, 타인 발화 중 {m.get('false_other_excl_tail')} / 침묵 {m.get('false_silence_excl_tail')})   결정 10 병기",
+        f"켜진 쌍 {m.get('on_pairs_excl_tail')}, 타인 발화 중 {m.get('false_other_excl_tail')} / 침묵 {m.get('false_silence_excl_tail')})   병기",
         f"  표시 지연      p50 {f(m['latency_p50'], '.2f')}s · p90 {f(m['latency_p90'], '.2f')}s  "
         f"(측정 {m['n_measured']} / 선점등 {m.get('n_lead', 0)} / 이어짐 {m['n_carried']} / 미검출 {m['n_missed']})   목표 p90 0.50s",
         f"  ├ 선점등 포함   p50 {f(m.get('latency_incl_lead_p50'), '.2f')}s · p90 {f(m.get('latency_incl_lead_p90'), '.2f')}s  "
         f"(라벨 시작 전 점등 {m.get('n_lead', 0)}개를 음수 지연으로 섞음, 먼저 켜진 정도 p50 {f(m.get('lead_p50'), '.2f')}s)",
         f"  깜빡임         {m.get('flicker_max_s', 0.5):.1f}초 미만 점등 {m.get('flicker_segments', '—')}개 "
-        f"(점등 구간 {m.get('on_segments', '—')}개, 길이 p50 {f(m.get('on_segment_p50'), '.2f')}s)   4.4절 보조 지표",
+        f"(점등 구간 {m.get('on_segments', '—')}개, 길이 p50 {f(m.get('on_segment_p50'), '.2f')}s)   보조 지표",
         f"  처리 속도      mean {f(m.get('fps_mean'), '.1f')} · p05 {f(m.get('fps_p05'), '.1f')} fps   목표 30",
         f"  판정값         on {result['config']['asd'].get('on_thr')} / off {result['config']['asd'].get('off_thr')} · 출처 {result['config']['asd_source']}",
     ]

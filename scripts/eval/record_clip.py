@@ -4,7 +4,7 @@
   python scripts/eval/record_clip.py data/eval/20261027_3p_t1.mp4 --duration 185 --microphone MacBook
 
 ffmpeg 단독 녹화는 창이 없어 시작 여부를 알 수 없고 장치 번호가 바뀌면 아이폰 마이크가 잡히는 문제가 있어(10/24) 따로 둔다.
-안내 문구는 docs/recording_scripts.md 대본 A 의 구간을 따른다 (준비 3초 → 박수 → 대본 진행). 종료 Esc.
+안내 문구는 3인 평가 대본의 구간을 따른다 (준비 3초 → 박수 → 대본 진행). 종료 Esc.
 """
 import argparse, subprocess, threading, time, wave
 import cv2, pyaudio

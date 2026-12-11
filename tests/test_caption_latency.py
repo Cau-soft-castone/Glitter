@@ -1,4 +1,4 @@
-"""caption_latency.py — 도착 지연 정의·라벨 매칭·로그 추정을 합성 데이터로 검증한다 (experiments.md §16-3)."""
+"""caption_latency.py — 도착 지연 정의·라벨 매칭·로그 추정을 합성 데이터로 검증한다."""
 import json
 import sys
 import tempfile

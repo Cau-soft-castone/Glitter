@@ -1,5 +1,5 @@
 """
-asd_patches.py — experiments.md §2-J 제안 1·2 를 pip 패키지 수정 없이 적용하는 monkeypatch.
+asd_patches.py — DeepTalk-ASD 동작 수정을 pip 패키지 수정 없이 적용하는 monkeypatch.
 
   patch 1 (resample) : LRASDOnnxSpeakerDetector.append_video 의 프레임 보관 규칙을
                        "마지막 보관 프레임과 간격 >= 1/25s" → "25fps 격자" 로 교체.
@@ -13,7 +13,7 @@ asd_patches.py — experiments.md §2-J 제안 1·2 를 pip 패키지 수정 없
 
   patch 4 (vad_reset): SileroVAD.maybe_reset 의 5초 주기 상태 초기화를 벽시계(time.time) 대신
                        호출자 시간축(append_audio 의 create_time) 으로 센다. 파일 모드는 미디어 시간으로
-                       돌기 때문에 원본대로면 처리 속도에 따라 초기화 간격이 달라져 결과가 바뀐다(§11).
+                       돌기 때문에 원본대로면 처리 속도에 따라 초기화 간격이 달라져 결과가 바뀐다.
                        라이브는 create_time ≈ 벽시계라 동작이 같다. create_time 이 없으면 원본 동작.
   patch 3 (frames)   : evaluate_frames(asd, start, end) — 창 안의 트랙별 "프레임별" 점수.
                        (오디오 임베딩 1회 + 트랙별 visual/backend 순차; 배치는 오히려 느림) 패키지 evaluate() 는 발화당 스칼라 1개만 주므로

@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-"""caption_latency.py — 자막(CLOVA) 도착 지연을 잰다 (도전과제 7.1 보조 지표, experiments.md §12·§16-3).
+"""caption_latency.py — 자막(CLOVA) 도착 지연을 잰다 (자막–화자 시간 정합의 보조 지표).
 
   python scripts/eval/caption_latency.py --captions scripts/results/<tag>_captions.jsonl \
       [--labels data/labels/<영상>.csv] [--label-offset 0] [--display-delay 1.0] [--log scripts/results/<tag>.log]
@@ -9,7 +9,7 @@
   문장 끝 기준   d_end   = t_received − t_end        CLOVA 가 "문장이 여기서 끝났다" 고 한 시각부터 텍스트 도착까지
   말 시작 기준   d_start = t_received − t_start      그 조각의 첫 음절부터 도착까지 (조각 길이가 더해진다)
   라벨 끝 기준   d_label = t_received − label_end    사람 라벨(가장 많이 겹치는 발화 구간)의 끝부터 도착까지. --labels 가 있을 때만
-  끝 시각 편차   bias    = t_end − label_end          CLOVA 끝 시각이 사람 기준보다 얼마나 빠른가 (음수 = 빠름, §12-5)
+  끝 시각 편차   bias    = t_end − label_end          CLOVA 끝 시각이 사람 기준보다 얼마나 빠른가 (음수 = 빠름)
   화면 기준      max(d_end − D, 0)                    표시 지연 D 초(방 모드 1.0)를 켠 화면에서 자막이 그 문장 끝 프레임보다 늦는 시간
 
 t_received 는 자막 jsonl 의 필드다 (run_pipeline 라이브 루프가 벽시계 perf_counter−origin 으로 찍는다, 11/29 요청).

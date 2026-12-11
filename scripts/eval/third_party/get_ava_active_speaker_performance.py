@@ -3,7 +3,7 @@
 # 라이선스: MIT (같은 폴더의 LICENSE.ActivityNet). 원저작권 (c) 2015 ActivityNet.
 # 받은 날짜: 2026-09-21
 # 패치: numpy>=1.24 에서 제거된 `np.float` 를 `float` 로 치환 (1곳, precision/recall dtype 검사).
-#       그 외 변경 없음. docs/experiments.md §2-H.5, docs/evaluation.md §3 결정 5 참고.
+#       그 외 변경 없음.
 # ─────────────────────────────────────────────────────────────────────
 r"""Compute active speaker detection performance for the AVA dataset.
 

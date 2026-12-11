@@ -339,7 +339,7 @@ def run_file(args, config, adapter, pipeline, shadow, renderer, stats):
         events = []
         target = min(len(audio), int(target * 16000) * 2)
         # 프레임 시각을 넘지 않는 온전한 청크만 넣는다. 프레임 경계에서 자르면 55샘플 조각이 VAD 상태기를
-        # 깨뜨려 발화를 못 잡는다 (11/3, docs/experiments.md §8-3). 나머지는 다음 프레임으로, 마지막만 조각 허용.
+        # 깨뜨려 발화를 못 잡는다 (11/3). 나머지는 다음 프레임으로, 마지막만 조각 허용.
         while cursor < target and (final or cursor + chunk_bytes <= target):
             end = min(cursor + chunk_bytes, target)
             pcm, timestamp = audio[cursor:end], cursor / 32000

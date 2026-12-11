@@ -21,7 +21,7 @@ run_asd.py — DeepTalk-ASD 실측 래퍼 (Task 3 산출물) + 후처리 개선�
                               평가 CSV 의 소등 꼬리를 0.8초 부풀렸다(t1 오경보 44.9→31.8%). 기본 0(끔).
                               id 끊김은 src/asd/track_alias.py(FR-03) 가 맡는다.
   옵션을 0/끄기로 두면 원래(raw) 동작과 동일. 라이브로 값 조절하며 실험 가능.
-  실행 시점 설정은 {tag}_run.json 으로 남겨 eval_session.py 가 판정값 출처로 쓴다(evaluation.md §3 결정 7).
+  실행 시점 설정은 {tag}_run.json 으로 남겨 eval_session.py 가 판정값 출처로 쓴다.
 
 두 가지 소스 지원:
   --source webcam         : 실시간 웹캠 + 마이크 (다인 환경 테스트용, Task 4)
@@ -57,7 +57,7 @@ from deeptalk_asd import (
 )
 import sys, pathlib
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent / "src" / "asd"))
-import asd_patches  # experiments.md §2-J 제안 1·2 (25fps 격자 리샘플 + 학습 관례 크롭)
+import asd_patches  # 25fps 격자 리샘플 + 학습 관례 크롭 패치
 
 # ── 상수 ─────────────────────────────────────────────
 AUDIO_SAMPLE_RATE = 16000
@@ -277,8 +277,8 @@ class RegionHold:
 
 def write_run_snapshot(args):
     """실행 시점 판정값을 `{tag}_run.json` 으로 남긴다. eval_session.py 가 평가 시점 config 대신 이것을 읽어
-    on/off_thr·hold 를 결과에 적는다 (evaluation.md §3 결정 7). run_pipeline.write_run_snapshot 과 같은 틀이고,
-    `mode` 는 None 으로 두어 fps 가 본 수치(run_asd 경로)로 집계되게 한다 (결정 9). 프레임 루프 밖에서 한 번만 쓴다."""
+    on/off_thr·hold 를 결과에 적는다. run_pipeline.write_run_snapshot 과 같은 틀이고,
+    `mode` 는 None 으로 두어 fps 가 본 수치(run_asd 경로)로 집계되게 한다. 프레임 루프 밖에서 한 번만 쓴다."""
     import datetime as _dt
     import json as _json
     import subprocess as _sp

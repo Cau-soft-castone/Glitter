@@ -2,7 +2,7 @@
 """마이크 또는 16 kHz mono PCM WAV로 CLOVA STT 단독 실행."""
 import os
 # gRPC 기본 DNS 리졸버(c-ares)는 macOS 의 IPv6 전용망 변환(NAT64/CLAT, 아이폰 핫스팟)을 건너뛰어 CLOVA 연결이 UNAVAILABLE 로 실패한다.
-# 시스템 리졸버를 쓰게 한다. grpc 를 import 하기 전에 있어야 효과가 있다 (11/6, docs/setup_notes.md).
+# 시스템 리졸버를 쓰게 한다. grpc 를 import 하기 전에 있어야 효과가 있다 (11/6).
 os.environ.setdefault('GRPC_DNS_RESOLVER', 'native')
 import argparse
 import json

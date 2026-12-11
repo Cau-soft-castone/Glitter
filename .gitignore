@@ -228,7 +228,7 @@ scripts/results/
 # InspireFace 실행 시 생성되는 로컬 세션 파일
 /:memory:.ses
 
-# data/ 는 영상·오디오라 무시하되, 정답 라벨(텍스트)만 커밋한다 (docs/data_formats.md 결정 1)
+# data/ 는 영상·오디오라 무시하되, 정답 라벨(텍스트)만 커밋한다
 data/*
 !data/labels/
 # 로그에서 만든 임시 라벨(pseudo_labels_from_log.py)은 정답이 아니므로 커밋하지 않는다
